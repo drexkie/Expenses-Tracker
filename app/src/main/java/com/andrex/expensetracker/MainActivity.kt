@@ -9,10 +9,13 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +39,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,13 +84,14 @@ import kotlin.math.abs
 
 private const val PREFS_NAME = "expense_tracker_prefs"
 private const val KEY_ENTRIES = "entries_json"
+private const val KEY_LEARNED_KEYWORDS = "learned_keywords_json"
 private const val KEY_DARK_MODE = "is_dark_mode"
 private const val KEY_DAILY_DEDUCT = "daily_deduct_amount"
 private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
 private const val GITHUB_LATEST_RELEASE_API =
     "https://api.github.com/repos/drexk/Expenses-Tracker/releases/latest"
 
-private val EXPENSE_CATEGORIES = listOf("Food", "Fare", "School", "Bills", "Misc")
+private val EXPENSE_CATEGORIES = listOf("Food", "Fare", "School", "Bills", "Wear", "Misc")
 
 private data class LedgerItem(
     val id: Long,
@@ -95,12 +106,14 @@ private data class LedgerItem(
 private data class DetectionResult(
     val category: String,
     val cleanTitle: String,
-    val isConfident: Boolean
+    val learnablePhrase: String,
+    val needsConfirmation: Boolean
 )
 
 private data class PendingDeduction(
     val amount: Double,
     val initialTitle: String,
+    val learnablePhrase: String,
     val suggestedCategory: String
 )
 
@@ -162,6 +175,11 @@ private fun ExpenseTrackerApp(
             addAll(loadEntries(prefs))
         }
     }
+    val learnedKeywords = remember {
+        mutableStateMapOf<String, String>().apply {
+            putAll(loadLearnedKeywords(prefs))
+        }
+    }
 
     var dailyDeductAmount by remember {
         mutableStateOf(prefs.getFloat(KEY_DAILY_DEDUCT, 0f).toDouble())
@@ -170,6 +188,7 @@ private fun ExpenseTrackerApp(
     var showAddCashDialog by remember { mutableStateOf(false) }
     var pendingDeduction by remember { mutableStateOf<PendingDeduction?>(null) }
     var editingItem by remember { mutableStateOf<LedgerItem?>(null) }
+    var deletingItem by remember { mutableStateOf<LedgerItem?>(null) }
 
     LaunchedEffect(Unit) {
         val lastDeductDay = prefs.getString(KEY_LAST_DEDUCT_DAY, "") ?: ""
@@ -230,8 +249,8 @@ private fun ExpenseTrackerApp(
     fun handleDeductClick() {
         val value = amountInput.toDoubleOrNull()
         if (value != null && value > 0.0) {
-            val detection = detectCategoryAndName(titleInput)
-            if (detection.isConfident) {
+            val detection = detectCategoryAndName(titleInput, learnedKeywords)
+            if (!detection.needsConfirmation) {
                 commitEntry(
                     title = detection.cleanTitle,
                     category = detection.category,
@@ -244,6 +263,7 @@ private fun ExpenseTrackerApp(
                 pendingDeduction = PendingDeduction(
                     amount = value,
                     initialTitle = detection.cleanTitle,
+                    learnablePhrase = detection.learnablePhrase,
                     suggestedCategory = detection.category
                 )
             }
@@ -255,7 +275,7 @@ private fun ExpenseTrackerApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -263,7 +283,7 @@ private fun ExpenseTrackerApp(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Expense Tracker",
                         style = MaterialTheme.typography.headlineSmall,
@@ -276,9 +296,13 @@ private fun ExpenseTrackerApp(
                         color = textColor.copy(alpha = 0.65f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Button(
                         onClick = { showAddCashDialog = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF16A34A),
                             contentColor = Color(0xFFFFFFFF)
@@ -286,67 +310,29 @@ private fun ExpenseTrackerApp(
                     ) {
                         Text(text = "+ Cash")
                     }
-                    OutlinedButton(onClick = { showSettings = true }) {
-                        Text(text = "Settings", color = textColor)
+                    IconButton(
+                        onClick = { showSettings = true },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = textColor,
+                            modifier = Modifier.size(26.dp)
+                        )
                     }
                 }
             }
 
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "Wallet Balance: ₱%.2f", totalBalance),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "Today In: +₱%.2f", todayIn),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF22C55E)
-                        )
-                        Text(
-                            text = String.format(Locale.US, "Today Out: -₱%.2f", todayOut),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFEF4444)
-                        )
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "Net: %s₱%.2f",
-                                if (todayNet >= 0.0) "+" else "-",
-                                abs(todayNet)
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (todayNet >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
-                        )
-                    }
-                    if (dailyDeductAmount > 0.0) {
-                        Text(
-                            text = String.format(Locale.US, "Auto-Deduct: -₱%.2f/day", dailyDeductAmount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = textColor.copy(alpha = 0.72f)
-                        )
-                    }
-                }
-            }
+            SummaryRingCard(
+                isDarkMode = isDarkMode,
+                textColor = textColor,
+                totalBalance = totalBalance,
+                todayIn = todayIn,
+                todayOut = todayOut,
+                todayNet = todayNet,
+                dailyDeductAmount = dailyDeductAmount
+            )
 
             OutlinedTextField(
                 value = titleInput,
@@ -428,13 +414,8 @@ private fun ExpenseTrackerApp(
                             TextButton(onClick = { editingItem = entry }) {
                                 Text(text = "Edit", color = accentColor)
                             }
-                            TextButton(
-                                onClick = {
-                                    itemsList.remove(entry)
-                                    saveEntries(prefs, itemsList)
-                                }
-                            ) {
-                                Text(text = "Del", color = textColor.copy(alpha = 0.7f))
+                            TextButton(onClick = { deletingItem = entry }) {
+                                Text(text = "Del", color = Color(0xFFEF4444))
                             }
                         }
                     }
@@ -469,13 +450,18 @@ private fun ExpenseTrackerApp(
             textColor = textColor,
             accentColor = accentColor,
             inputColors = inputColors,
-            onConfirm = { finalTitle: String, finalCategory: String ->
+            onConfirmAndLearn = { finalTitle: String, finalCategory: String, phraseToSave: String? ->
+                val cleanTitle = finalTitle.trim().ifEmpty { "Unnamed Item" }
                 commitEntry(
-                    title = finalTitle.trim().ifEmpty { "Unnamed Item" },
+                    title = cleanTitle,
                     category = finalCategory,
                     amount = pendingDeduction!!.amount,
                     isIncome = false
                 )
+                if (!phraseToSave.isNullOrBlank()) {
+                    learnedKeywords[phraseToSave.lowercase(Locale.US)] = finalCategory
+                    saveLearnedKeywords(prefs, learnedKeywords)
+                }
                 titleInput = ""
                 amountInput = ""
                 pendingDeduction = null
@@ -503,6 +489,21 @@ private fun ExpenseTrackerApp(
                 editingItem = null
             },
             onDismiss = { editingItem = null }
+        )
+    }
+
+    if (deletingItem != null) {
+        ConfirmDeleteDialog(
+            item = deletingItem!!,
+            isDarkMode = isDarkMode,
+            textColor = textColor,
+            accentColor = accentColor,
+            onConfirmDelete = { target: LedgerItem ->
+                itemsList.removeAll { it.id == target.id }
+                saveEntries(prefs, itemsList)
+                deletingItem = null
+            },
+            onDismiss = { deletingItem = null }
         )
     }
 
@@ -540,9 +541,11 @@ private fun ExpenseTrackerApp(
             },
             onConfirmReset = {
                 itemsList.clear()
+                learnedKeywords.clear()
                 dailyDeductAmount = 0.0
                 prefs.edit()
                     .remove(KEY_ENTRIES)
+                    .remove(KEY_LEARNED_KEYWORDS)
                     .remove(KEY_DAILY_DEDUCT)
                     .remove(KEY_LAST_DEDUCT_DAY)
                     .apply()
@@ -551,6 +554,178 @@ private fun ExpenseTrackerApp(
             onDismiss = { showSettings = false }
         )
     }
+}
+
+@Composable
+private fun SummaryRingCard(
+    isDarkMode: Boolean,
+    textColor: Color,
+    totalBalance: Double,
+    todayIn: Double,
+    todayOut: Double,
+    todayNet: Double,
+    dailyDeductAmount: Double
+) {
+    val ringPercent = if (todayIn > 0.0) {
+        ((todayOut / todayIn) * 100.0).coerceIn(0.0, 100.0)
+    } else if (todayOut > 0.0) {
+        100.0
+    } else {
+        0.0
+    }
+    val sweepAngle = (ringPercent / 100.0 * 360.0).toFloat()
+    val trackColor = if (isDarkMode) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val arcColor = if (ringPercent >= 80.0) Color(0xFFEF4444) else Color(0xFF22C55E)
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = String.format(Locale.US, "Wallet Balance: ₱%.2f", totalBalance),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "Today In: +₱%.2f", todayIn),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF22C55E)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "Today Out: -₱%.2f", todayOut),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFEF4444)
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Net: %s₱%.2f",
+                            if (todayNet >= 0.0) "+" else "-",
+                            abs(todayNet)
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (todayNet >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier.size(84.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = stroke
+                        )
+                        if (sweepAngle > 0f) {
+                            drawArc(
+                                color = arcColor,
+                                startAngle = -90f,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                style = stroke
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = String.format(Locale.US, "%.0f%%", ringPercent),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = textColor
+                        )
+                        Text(
+                            text = "Spent",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            }
+
+            if (dailyDeductAmount > 0.0) {
+                Text(
+                    text = String.format(Locale.US, "Auto-Deduct: -₱%.2f/day", dailyDeductAmount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColor.copy(alpha = 0.72f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDeleteDialog(
+    item: LedgerItem,
+    isDarkMode: Boolean,
+    textColor: Color,
+    accentColor: Color,
+    onConfirmDelete: (LedgerItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogContainer,
+        title = {
+            Text(text = "Delete Entry?", fontWeight = FontWeight.Bold, color = textColor)
+        },
+        text = {
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Remove \"%s\" (%s₱%.2f) from your history?",
+                    item.title,
+                    if (item.isIncome) "+" else "-",
+                    item.amount
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = textColor.copy(alpha = 0.85f)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmDelete(item) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFDC2626),
+                    contentColor = Color(0xFFFFFFFF)
+                )
+            ) {
+                Text(text = "Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = accentColor)
+            }
+        }
+    )
 }
 
 @Composable
@@ -631,63 +806,111 @@ private fun ConfirmDeductionDialog(
     textColor: Color,
     accentColor: Color,
     inputColors: TextFieldColors,
-    onConfirm: (String, String) -> Unit,
+    onConfirmAndLearn: (String, String, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
     var productName by remember { mutableStateOf(pending.initialTitle) }
     var selectedCategory by remember { mutableStateOf(pending.suggestedCategory) }
+    var awaitingFinalCheck by remember { mutableStateOf(false) }
+
+    val phraseCandidate = pending.learnablePhrase.ifBlank {
+        productName.trim().lowercase(Locale.US)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = dialogContainer,
         title = {
-            Text(text = "Confirm Item & Category", fontWeight = FontWeight.Bold, color = textColor)
+            Text(
+                text = if (awaitingFinalCheck) "Confirm Category Assignment" else "New Item Category",
+                fontWeight = FontWeight.Bold,
+                color = textColor
+            )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "Unsure where to file ₱%.2f. Name the product and pick its category:",
-                        pending.amount
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = textColor.copy(alpha = 0.85f)
-                )
-                OutlinedTextField(
-                    value = productName,
-                    onValueChange = { productName = it },
-                    label = { Text(text = "Product Name (e.g., Jacket)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = inputColors
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    EXPENSE_CATEGORIES.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(text = cat) }
-                        )
+            if (!awaitingFinalCheck) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "\"%s\" (₱%.2f) isn't in a known category yet. Choose its category:",
+                            productName.ifBlank { "Item" },
+                            pending.amount
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColor.copy(alpha = 0.85f)
+                    )
+                    OutlinedTextField(
+                        value = productName,
+                        onValueChange = { productName = it },
+                        label = { Text(text = "Product Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = inputColors
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EXPENSE_CATEGORIES.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                label = { Text(text = cat) }
+                            )
+                        }
                     }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Are you sure \"${productName.trim()}\" is really in \"$selectedCategory\"?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor
+                    )
+                    Text(
+                        text = "Saving this will remember \"${phraseCandidate}\" under $selectedCategory for future deductions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColor.copy(alpha = 0.8f)
+                    )
                 }
             }
         },
         confirmButton = {
-            Button(
-                enabled = productName.trim().isNotEmpty(),
-                onClick = { onConfirm(productName, selectedCategory) }
-            ) {
-                Text(text = "Save Expense")
+            if (!awaitingFinalCheck) {
+                Button(
+                    enabled = productName.trim().isNotEmpty(),
+                    onClick = { awaitingFinalCheck = true }
+                ) {
+                    Text(text = "Next")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        onConfirmAndLearn(
+                            productName,
+                            selectedCategory,
+                            phraseCandidate.ifBlank { null }
+                        )
+                    }
+                ) {
+                    Text(text = "Yes, Save")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = "Cancel", color = accentColor)
+            TextButton(
+                onClick = {
+                    if (awaitingFinalCheck) {
+                        awaitingFinalCheck = false
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(text = if (awaitingFinalCheck) "Back" else "Cancel", color = accentColor)
             }
         }
     )
@@ -934,19 +1157,39 @@ private fun SettingsDialog(
     )
 }
 
-private fun detectCategoryAndName(rawInput: String): DetectionResult {
+private fun detectCategoryAndName(
+    rawInput: String,
+    learnedKeywords: Map<String, String>
+): DetectionResult {
     val clean = rawInput.trim()
     if (clean.isEmpty()) {
-        return DetectionResult(category = "Misc", cleanTitle = "", isConfident = false)
+        return DetectionResult(
+            category = "Misc",
+            cleanTitle = "",
+            learnablePhrase = "",
+            needsConfirmation = true
+        )
     }
+
     val lower = clean.lowercase(Locale.US)
     val formattedTitle = clean.replaceFirstChar {
         if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
     }
 
+    learnedKeywords.entries.firstOrNull { (phrase, _) ->
+        phrase.isNotBlank() && lower.contains(phrase)
+    }?.let { (phrase, learnedCategory) ->
+        return DetectionResult(
+            category = learnedCategory,
+            cleanTitle = formattedTitle,
+            learnablePhrase = phrase,
+            needsConfirmation = false
+        )
+    }
+
     val foodWords = listOf(
         "food", "lunch", "dinner", "breakfast", "snack", "coffee", "rice",
-        "meal", "drink", "milk tea", "bread", "burger", "noodles", "viand", "ulam", "water bottle"
+        "meal", "drink", "milk tea", "bread", "burger", "noodles", "viand", "ulam"
     )
     val fareWords = listOf(
         "fare", "jeep", "jeepney", "bus", "trike", "tricycle", "grab", "taxi",
@@ -960,29 +1203,65 @@ private fun detectCategoryAndName(rawInput: String): DetectionResult {
         "bill", "electric", "electricity", "water bill", "wifi", "internet",
         "load", "data", "rent", "power", "utility", "subscription"
     )
+    val wearWords = listOf(
+        "wear", "shirt", "t-shirt", "tshirt", "pants", "jeans", "shorts",
+        "jacket", "hoodie", "shoe", "shoes", "sneakers", "sandals", "slippers",
+        "cap", "hat", "socks", "belt", "dress", "skirt"
+    )
 
     val matchedCategories = mutableListOf<String>()
     if (foodWords.any { lower.contains(it) }) matchedCategories.add("Food")
     if (fareWords.any { lower.contains(it) }) matchedCategories.add("Fare")
     if (schoolWords.any { lower.contains(it) }) matchedCategories.add("School")
     if (billsWords.any { lower.contains(it) }) matchedCategories.add("Bills")
+    if (wearWords.any { lower.contains(it) }) matchedCategories.add("Wear")
 
     return when {
         matchedCategories.size == 1 -> DetectionResult(
             category = matchedCategories.first(),
             cleanTitle = formattedTitle,
-            isConfident = true
+            learnablePhrase = lower,
+            needsConfirmation = false
         )
         matchedCategories.size > 1 -> DetectionResult(
             category = matchedCategories.first(),
             cleanTitle = formattedTitle,
-            isConfident = false
+            learnablePhrase = lower,
+            needsConfirmation = true
         )
         else -> DetectionResult(
             category = "Misc",
             cleanTitle = formattedTitle,
-            isConfident = true
+            learnablePhrase = lower,
+            needsConfirmation = true
         )
+    }
+}
+
+private fun saveLearnedKeywords(prefs: SharedPreferences, map: Map<String, String>) {
+    val obj = JSONObject()
+    for ((k, v) in map) {
+        obj.put(k, v)
+    }
+    prefs.edit().putString(KEY_LEARNED_KEYWORDS, obj.toString()).apply()
+}
+
+private fun loadLearnedKeywords(prefs: SharedPreferences): Map<String, String> {
+    val raw = prefs.getString(KEY_LEARNED_KEYWORDS, null) ?: return emptyMap()
+    return try {
+        val obj = JSONObject(raw)
+        val result = mutableMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = obj.optString(key, "")
+            if (key.isNotBlank() && value.isNotBlank()) {
+                result[key] = value
+            }
+        }
+        result
+    } catch (_: Exception) {
+        emptyMap()
     }
 }
 
@@ -1066,7 +1345,7 @@ private fun getInstalledAppVersion(context: Context): String {
         info.versionName ?: "1.0"
     } catch (_: Exception) {
         "1.0"
- }
+    }
 }
 
 private suspend fun fetchLatestGithubRelease(currentVersion: String): Result<UpdateInfo> =
