@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             var isDarkMode by remember { mutableStateOf(true) }
+
             val surfaceColor = if (isDarkMode) Color(0xFF121212) else Color(0xFFF8FAFC)
             val textColor = if (isDarkMode) Color(0xFFF5F7FA) else Color(0xFF111827)
             val accentColor = if (isDarkMode) Color(0xFF60A5FA) else Color(0xFF2563EB)
@@ -85,6 +88,25 @@ fun ExpenseTrackerScreen(
 
     val balance = entries.sumOf { entry -> if (entry.isIncome) entry.amount else -entry.amount }
 
+    fun submitEntry(isIncome: Boolean) {
+        val parsed = amountText.toDoubleOrNull()
+        if (parsed != null && parsed > 0.0) {
+            val stamp = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())
+            entries.add(
+                0,
+                ExpenseEntry(
+                    id = System.currentTimeMillis(),
+                    label = noteText.ifBlank { if (isIncome) "Cash In" else "Expense" },
+                    amount = parsed,
+                    isIncome = isIncome,
+                    timestamp = stamp
+                )
+            )
+            noteText = ""
+            amountText = ""
+        }
+    }
+
     Scaffold(
         containerColor = Color.Transparent
     ) { innerPadding ->
@@ -114,7 +136,11 @@ fun ExpenseTrackerScreen(
                     )
                     Switch(
                         checked = isDarkMode,
-                        onCheckedChange = onToggleDarkMode
+                        onCheckedChange = onToggleDarkMode,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFFFFFFFF),
+                            checkedTrackColor = accentColor
+                        )
                     )
                 }
             }
@@ -129,7 +155,7 @@ fun ExpenseTrackerScreen(
             OutlinedTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
-                label = { Text(text = "Description", color = textColor.copy(alpha = 0.75f)) },
+                label = { Text(text = "Description", color = textColor.copy(alpha = 0.78f)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -137,7 +163,7 @@ fun ExpenseTrackerScreen(
                     unfocusedTextColor = textColor,
                     cursorColor = accentColor,
                     focusedBorderColor = accentColor,
-                    unfocusedBorderColor = textColor.copy(alpha = 0.4f)
+                    unfocusedBorderColor = textColor.copy(alpha = 0.45f)
                 )
             )
 
@@ -148,7 +174,7 @@ fun ExpenseTrackerScreen(
                         amountText = input
                     }
                 },
-                label = { Text(text = "Amount (₱)", color = textColor.copy(alpha = 0.75f)) },
+                label = { Text(text = "Amount (₱)", color = textColor.copy(alpha = 0.78f)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
@@ -157,7 +183,7 @@ fun ExpenseTrackerScreen(
                     unfocusedTextColor = textColor,
                     cursorColor = accentColor,
                     focusedBorderColor = accentColor,
-                    unfocusedBorderColor = textColor.copy(alpha = 0.4f)
+                    unfocusedBorderColor = textColor.copy(alpha = 0.45f)
                 )
             )
 
@@ -166,49 +192,23 @@ fun ExpenseTrackerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = {
-                        val parsed = amountText.toDoubleOrNull()
-                        if (parsed != null && parsed > 0.0) {
-                            val stamp = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())
-                            entries.add(
-                                0,
-                                ExpenseEntry(
-                                    id = System.currentTimeMillis(),
-                                    label = noteText.ifBlank { "Cash In" },
-                                    amount = parsed,
-                                    isIncome = true,
-                                    timestamp = stamp
-                                )
-                            )
-                            noteText = ""
-                            amountText = ""
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
+                    onClick = { submitEntry(isIncome = true) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF16A34A),
+                        contentColor = Color(0xFFFFFFFF)
+                    )
                 ) {
                     Text(text = "+ Add")
                 }
 
                 Button(
-                    onClick = {
-                        val parsed = amountText.toDoubleOrNull()
-                        if (parsed != null && parsed > 0.0) {
-                            val stamp = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())
-                            entries.add(
-                                0,
-                                ExpenseEntry(
-                                    id = System.currentTimeMillis(),
-                                    label = noteText.ifBlank { "Expense" },
-                                    amount = parsed,
-                                    isIncome = false,
-                                    timestamp = stamp
-                                )
-                            )
-                            noteText = ""
-                            amountText = ""
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
+                    onClick = { submitEntry(isIncome = false) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color(0xFFFFFFFF)
+                    )
                 ) {
                     Text(text = "- Deduct")
                 }
@@ -221,7 +221,6 @@ fun ExpenseTrackerScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(entries, key = { it.id }) { item ->
-                    val entryIsIncome = item.isIncome
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
@@ -251,11 +250,11 @@ fun ExpenseTrackerScreen(
                                 text = String.format(
                                     Locale.US,
                                     "%s₱%.2f",
-                                    if (entryIsIncome) "+" else "-",
+                                    if (item.isIncome) "+" else "-",
                                     item.amount
                                 ),
                                 fontWeight = FontWeight.Bold,
-                                color = if (entryIsIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
+                                color = if (item.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
                             )
                         }
                     }
