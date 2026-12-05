@@ -3,7 +3,12 @@ name: Build Release APK
 on:
   push:
     branches: [ main ]
+    tags:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -24,7 +29,9 @@ jobs:
 
       - name: Generate Release Keystore
         run: |
-          keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias my-key -storepass password123 -keypass password123 -dname "CN=Andrex, OU=Dev, O=Personal, L=Kidapawan, C=PH"
+          if [ ! -f "app/release.jks" ]; then
+            keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias my-key -storepass password123 -keypass password123 -dname "CN=Andrex, OU=Dev, O=Personal, L=Kidapawan, C=PH"
+          fi
 
       - name: Build Release APK
         run: gradle assembleRelease --no-daemon
@@ -37,4 +44,11 @@ jobs:
         with:
           name: Expense-Tracker
           path: Expense-Tracker.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: Expense-Tracker.apk
           
