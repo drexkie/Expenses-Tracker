@@ -28,32 +28,95 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure visible APK icon preview
+      - name: Build crisp full-bleed launcher icons
         run: |
-          MANIFEST="app/src/main/AndroidManifest.xml"
-          FG_PNG=$(find app/src/main/res -name "ic_launcher_foreground.png" | head -n 1)
+          python3 - <<'EOF'
+          import glob, os, shutil
+          from PIL import Image, ImageChops
 
-          if [ -n "$FG_PNG" ]; then
-            for d in app/src/main/res/mipmap-*; do
-              if [ -d "$d" ]; then
-                cp "$FG_PNG" "$d/ic_launcher_preview.png"
-              fi
-            done
-          fi
+          res_root = "app/src/main/res"
+          candidates = sorted(glob.glob(f"{res_root}/**/ic_launcher_foreground.png", recursive=True))
+          if not candidates:
+              candidates = sorted(glob.glob(f"{res_root}/**/ic_launcher*.png", recursive=True))
 
-          if [ -f "$MANIFEST" ] && [ -n "$FG_PNG" ]; then
-            if grep -q "android:icon=" "$MANIFEST"; then
-              sed -i 's|android:icon="[^"]*"|android:icon="@mipmap/ic_launcher_preview"|g' "$MANIFEST"
-            else
-              sed -i 's|<application|<application android:icon="@mipmap/ic_launcher_preview"|' "$MANIFEST"
-            fi
+          if not candidates:
+              print("No launcher PNG found; skipping icon generation.")
+              raise SystemExit(0)
 
-            if grep -q "android:roundIcon=" "$MANIFEST"; then
-              sed -i 's|android:roundIcon="[^"]*"|android:roundIcon="@mipmap/ic_launcher_preview"|g' "$MANIFEST"
-            else
-              sed -i 's|<application|<application android:roundIcon="@mipmap/ic_launcher_preview"|' "$MANIFEST"
-            fi
-          fi
+          src_path = candidates[0]
+          img = Image.open(src_path).convert("RGBA")
+          w, h = img.size
+
+          # Trim uniform border/padding around the artwork if present
+          bg_corner = img.getpixel((0, 0))
+          diff = ImageChops.difference(img, Image.new("RGBA", (w, h), bg_corner))
+          bbox = diff.getbbox()
+          if bbox:
+              bx0, by0, bx1, by1 = bbox
+              bw = bx1 - bx0
+              bh = by1 - by0
+              # Only trim when artwork is noticeably smaller than full frame
+              if bw < w * 0.92 or bh < h * 0.92:
+                  pad_x = max(1, int(bw * 0.04))
+                  pad_y = max(1, int(bh * 0.04))
+                  x0 = max(0, bx0 - pad_x)
+                  y0 = max(0, by0 - pad_y)
+                  x1 = min(w, bx1 + pad_x)
+                  y1 = min(h, by1 + pad_y)
+                  img = img.crop((x0, y0, x1, y1))
+
+          # Make square full-bleed
+          cw, ch = img.size
+          side = max(cw, ch)
+          square = Image.new("RGBA", (side, side), bg_corner)
+          square.paste(img, ((side - cw) // 2, (side - ch) // 2))
+          square = square.resize((512, 512), Image.Resampling.LANCZOS)
+
+          # Remove any adaptive xml icons that could force padded/dark rendering
+          for xml_path in glob.glob(f"{res_root}/mipmap-anydpi-v26/ic_launcher*.xml"):
+              os.remove(xml_path)
+
+          sizes = {
+              "mipmap-mdpi": 128,
+              "mipmap-hdpi": 192,
+              "mipmap-xhdpi": 256,
+              "mipmap-xxhdpi": 432,
+              "mipmap-xxxhdpi": 512,
+          }
+
+          for folder, px in sizes.items():
+              out_dir = os.path.join(res_root, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = square.resize((px, px), Image.Resampling.LANCZOS)
+              # Save RGB PNG so file managers & launchers render full-bleed without alpha border artifacts
+              rgb_icon = Image.new("RGB", (px, px), (15, 118, 110))
+              if resized.mode == "RGBA":
+                  rgb_icon.paste(resized, mask=resized.split()[3])
+              else:
+                  rgb_icon.paste(resized.convert("RGB"))
+              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                  rgb_icon.save(os.path.join(out_dir, name), format="PNG", optimize=True)
+
+          manifest_path = "app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  manifest = f.read()
+              import re
+              if 'android:icon=' in manifest:
+                  manifest = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', manifest)
+              else:
+                  manifest = manifest.replace('<application', '<application android:icon="@mipmap/ic_launcher"', 1)
+
+              if 'android:roundIcon=' in manifest:
+                  manifest = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', manifest)
+              else:
+                  manifest = manifest.replace('<application', '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
+
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(manifest)
+
+          print("Generated crisp 512px full-bleed mipmap icons from:", src_path)
+          EOF
 
       - name: Auto-Increment Version & Tag
         id: version
