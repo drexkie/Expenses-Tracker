@@ -20,13 +20,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Generate Gradle Wrapper if missing
-        run: |
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
-          fi
-          chmod +x gradlew
-
       - name: Normalize App Icon to True PNG
         run: |
           sudo apt-get update && sudo apt-get install -y imagemagick
@@ -37,7 +30,7 @@ jobs:
           keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias my-key -storepass password123 -keypass password123 -dname "CN=Andrex, OU=Dev, O=Personal, L=Kidapawan, C=PH"
 
       - name: Build Release APK
-        run: ./gradlew assembleRelease
+        run: gradle assembleRelease --no-daemon
 
       - name: Rename APK
         run: mv app/build/outputs/apk/release/app-release.apk "Expense-Tracker.apk"
