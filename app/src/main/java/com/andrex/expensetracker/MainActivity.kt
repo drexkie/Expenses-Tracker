@@ -2,6 +2,7 @@ package com.andrex.expensetracker
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -38,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +65,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private const val PREFS_NAME = "expense_tracker_prefs"
 private const val KEY_ENTRIES = "entries_json"
@@ -106,7 +109,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 ExpenseTrackerApp(
                     isDarkMode = isDarkMode,
-                    onToggleDarkMode = { enabled ->
+                    onToggleDarkMode = { enabled: Boolean ->
                         isDarkMode = enabled
                         prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
                     },
@@ -117,7 +120,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-
 @Composable
 private fun ExpenseTrackerApp(
     isDarkMode: Boolean,
@@ -145,7 +147,6 @@ private fun ExpenseTrackerApp(
     }
     var showSettings by remember { mutableStateOf(false) }
 
-    // Apply daily recurring deduction once per calendar day if configured
     LaunchedEffect(Unit) {
         val lastDeductDay = prefs.getString(KEY_LAST_DEDUCT_DAY, "") ?: ""
         if (dailyDeductAmount > 0.0 && lastDeductDay != todayKey) {
@@ -262,7 +263,7 @@ private fun ExpenseTrackerApp(
                                 Locale.US,
                                 "Today: %s₱%.2f",
                                 if (todayNet >= 0.0) "+" else "-",
-                                kotlin.math.abs(todayNet)
+                                abs(todayNet)
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -392,7 +393,7 @@ private fun ExpenseTrackerApp(
             isDarkMode = isDarkMode,
             onToggleDarkMode = onToggleDarkMode,
             currentDailyDeduct = dailyDeductAmount,
-            onSaveDailyDeduct = { newDaily ->
+            onSaveDailyDeduct = { newDaily: Double ->
                 dailyDeductAmount = newDaily
                 prefs.edit().putFloat(KEY_DAILY_DEDUCT, newDaily.toFloat()).apply()
             },
@@ -400,13 +401,13 @@ private fun ExpenseTrackerApp(
             textColor = textColor,
             accentColor = accentColor,
             inputColors = inputColors,
-            onCheckUpdate = { onResult ->
+            onCheckUpdate = { onResult: (Result<UpdateInfo>) -> Unit ->
                 coroutineScope.launch {
                     val result = fetchLatestGithubRelease(appVersion)
                     onResult(result)
                 }
             },
-            onOpenDownloadUrl = { url ->
+            onOpenDownloadUrl = { url: String ->
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 context.startActivity(intent)
             },
@@ -424,7 +425,6 @@ private fun ExpenseTrackerApp(
         )
     }
 }
-
 @Composable
 private fun SettingsDialog(
     isDarkMode: Boolean,
@@ -434,7 +434,7 @@ private fun SettingsDialog(
     appVersion: String,
     textColor: Color,
     accentColor: Color,
-    inputColors: androidx.compose.material3.TextFieldColors,
+    inputColors: TextFieldColors,
     onCheckUpdate: ((Result<UpdateInfo>) -> Unit) -> Unit,
     onOpenDownloadUrl: (String) -> Unit,
     onConfirmReset: () -> Unit,
@@ -502,4 +502,222 @@ private fun SettingsDialog(
                                 dailyInput = raw
                             }
                         },
-                        label = { Tex
+                        label = { Text(text = "0.00 = Off") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        colors = inputColors
+                    )
+                    Button(
+                        onClick = {
+                            val parsed = dailyInput.toDoubleOrNull() ?: 0.0
+                            onSaveDailyDeduct(parsed)
+                        }
+                    ) {
+                        Text(text = "Save")
+                    }
+                }
+
+                HorizontalDivider(color = textColor.copy(alpha = 0.15f))
+
+                Text(
+                    text = "Installed Version: v$appVersion",
+                    fontWeight = FontWeight.SemiBold,
+                    color = textColor
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isCheckingUpdate,
+                        onClick = {
+                            isCheckingUpdate = true
+                            updateStatus = "Checking GitHub Releases..."
+                            availableUpdateUrl = null
+                            onCheckUpdate { res: Result<UpdateInfo> ->
+                                isCheckingUpdate = false
+                                res.onSuccess { info: UpdateInfo ->
+                                    if (info.isNewer) {
+                                        updateStatus = "New version available: ${info.tagName}"
+                                        availableUpdateUrl = info.downloadUrl
+                                    } else {
+                                        updateStatus = "You are up to date (${info.tagName})."
+                                    }
+                                }.onFailure { err: Throwable ->
+                                    updateStatus = "Check failed: ${err.message ?: "Network error"}"
+                                }
+                            }
+                        }
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(text = "Check for Updates", color = textColor)
+                    }
+
+                    if (availableUpdateUrl != null) {
+                        Button(onClick = { onOpenDownloadUrl(availableUpdateUrl!!) }) {
+                            Text(text = "Download")
+                        }
+                    }
+                }
+                if (updateStatus != null) {
+                    Text(
+                        text = updateStatus!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColor.copy(alpha = 0.85f)
+                    )
+                }
+
+                HorizontalDivider(color = textColor.copy(alpha = 0.15f))
+
+                Text(
+                    text = "Reset All Data (type DELETE to unlock)",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFEF4444)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = deleteConfirmText,
+                        onValueChange = { deleteConfirmText = it },
+                        label = { Text(text = "Type DELETE") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = inputColors
+                    )
+                    Button(
+                        enabled = deleteConfirmText == "DELETE",
+                        onClick = onConfirmReset,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color(0xFFFFFFFF)
+                        )
+                    ) {
+                        Text(text = "Reset")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Close", color = accentColor)
+            }
+        }
+    )
+}
+
+private fun saveEntries(prefs: SharedPreferences, list: List<LedgerItem>) {
+    val array = JSONArray()
+    for (item in list) {
+        val obj = JSONObject().apply {
+            put("id", item.id)
+            put("title", item.title)
+            put("amount", item.amount)
+            put("isIncome", item.isIncome)
+            put("timestamp", item.timestamp)
+            put("dayKey", item.dayKey)
+        }
+        array.put(obj)
+    }
+    prefs.edit().putString(KEY_ENTRIES, array.toString()).apply()
+}
+
+private fun loadEntries(prefs: SharedPreferences): List<LedgerItem> {
+    val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
+    return try {
+        val array = JSONArray(raw)
+        val result = mutableListOf<LedgerItem>()
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            result.add(
+                LedgerItem(
+                    id = obj.optLong("id", System.nanoTime() + i),
+                    title = obj.optString("title", "Entry"),
+                    amount = obj.optDouble("amount", 0.0),
+                    isIncome = obj.optBoolean("isIncome", false),
+                    timestamp = obj.optString("timestamp", ""),
+                    dayKey = obj.optString("dayKey", "")
+                )
+            )
+        }
+        result
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun getInstalledAppVersion(context: Context): String {
+    return try {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName ?: "1.0"
+    } catch (_: Exception) {
+        "1.0"
+    }
+}
+
+private suspend fun fetchLatestGithubRelease(currentVersion: String): Result<UpdateInfo> =
+    withContext(Dispatchers.IO) {
+        try {
+            val url = URL(GITHUB_LATEST_RELEASE_API)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "ExpenseTracker-Android")
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            val code = conn.responseCode
+            if (code != 200) {
+                return@withContext Result.failure(Exception("HTTP $code"))
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name", "")
+            val htmlUrl = json.optString(
+                "html_url",
+                "https://github.com/drexk/Expenses-Tracker/releases"
+            )
+            var apkUrl = htmlUrl
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    val download = asset.optString("browser_download_url", "")
+                    if (download.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = download
+                        break
+                    }
+                }
+            }
+            val cleanRemote = tagName.removePrefix("v").trim()
+            val cleanLocal = currentVersion.removePrefix("v").trim()
+            val isNewer = cleanRemote.isNotEmpty() && cleanRemote != cleanLocal
+            Result.success(
+                UpdateInfo(
+                    tagName = tagName.ifEmpty { "latest" },
+                    downloadUrl = apkUrl,
+                    isNewer = isNewer
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    
