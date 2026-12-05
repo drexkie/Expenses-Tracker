@@ -83,7 +83,7 @@ fun ExpenseTrackerScreen(
     var amountText by remember { mutableStateOf("") }
     val entries = remember { mutableStateListOf<ExpenseEntry>() }
 
-    val balance = entries.sumOf { if (it.isIncome) it.amount else -it.amount }
+    val balance = entries.sumOf { entry -> if (entry.isIncome) entry.amount else -entry.amount }
 
     Scaffold(
         containerColor = Color.Transparent
@@ -221,6 +221,7 @@ fun ExpenseTrackerScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(entries, key = { it.id }) { item ->
+                    val entryIsIncome = item.isIncome
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
@@ -250,11 +251,11 @@ fun ExpenseTrackerScreen(
                                 text = String.format(
                                     Locale.US,
                                     "%s₱%.2f",
-                                    if (item.isIncome) "+" else "-",
+                                    if (entryIsIncome) "+" else "-",
                                     item.amount
                                 ),
                                 fontWeight = FontWeight.Bold,
-                                color = if (item.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
+                                color = if (entryIsIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
                             )
                         }
                     }
