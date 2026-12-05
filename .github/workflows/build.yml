@@ -27,6 +27,11 @@ jobs:
           fi
           chmod +x gradlew
 
+      - name: Normalize App Icon to True PNG
+        run: |
+          sudo apt-get update && sudo apt-get install -y imagemagick
+          convert app/src/main/res/drawable/ic_launcher_foreground.png PNG32:app/src/main/res/drawable/ic_launcher_foreground.png
+
       - name: Generate Release Keystore
         run: |
           keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias my-key -storepass password123 -keypass password123 -dname "CN=Andrex, OU=Dev, O=Personal, L=Kidapawan, C=PH"
