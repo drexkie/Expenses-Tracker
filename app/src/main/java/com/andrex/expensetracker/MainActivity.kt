@@ -129,7 +129,7 @@ fun ExpenseTrackerScreen(
             OutlinedTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
-                label = { Text("Description", color = textColor.copy(alpha = 0.75f)) },
+                label = { Text(text = "Description", color = textColor.copy(alpha = 0.75f)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -148,7 +148,7 @@ fun ExpenseTrackerScreen(
                         amountText = input
                     }
                 },
-                label = { Text("Amount (₱)", color = textColor.copy(alpha = 0.75f)) },
+                label = { Text(text = "Amount (₱)", color = textColor.copy(alpha = 0.75f)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
@@ -186,7 +186,7 @@ fun ExpenseTrackerScreen(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("+ Add")
+                    Text(text = "+ Add")
                 }
 
                 Button(
@@ -210,7 +210,7 @@ fun ExpenseTrackerScreen(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("- Deduct")
+                    Text(text = "- Deduct")
                 }
             }
 
