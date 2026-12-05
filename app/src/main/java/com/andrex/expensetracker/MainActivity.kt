@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -42,9 +43,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class ExpenseEntry(
+private data class LedgerItem(
     val id: Long,
-    val label: String,
+    val title: String,
     val amount: Double,
     val isIncome: Boolean,
     val timestamp: String
@@ -56,15 +57,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             var isDarkMode by remember { mutableStateOf(true) }
 
-            val surfaceColor = if (isDarkMode) Color(0xFF121212) else Color(0xFFF8FAFC)
-            val textColor = if (isDarkMode) Color(0xFFF5F7FA) else Color(0xFF111827)
+            val backgroundColor = if (isDarkMode) Color(0xFF121212) else Color(0xFFF8FAFC)
+            val textColor = if (isDarkMode) Color(0xFFFFFFFF) else Color(0xFF111827)
             val accentColor = if (isDarkMode) Color(0xFF60A5FA) else Color(0xFF2563EB)
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = surfaceColor
+                color = backgroundColor
             ) {
-                ExpenseTrackerScreen(
+                ExpenseTrackerApp(
                     isDarkMode = isDarkMode,
                     onToggleDarkMode = { isDarkMode = it },
                     textColor = textColor,
@@ -76,40 +77,48 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ExpenseTrackerScreen(
+private fun ExpenseTrackerApp(
     isDarkMode: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
     textColor: Color,
     accentColor: Color
 ) {
-    var noteText by remember { mutableStateOf("") }
-    var amountText by remember { mutableStateOf("") }
-    val entries = remember { mutableStateListOf<ExpenseEntry>() }
+    var titleInput by remember { mutableStateOf("") }
+    var amountInput by remember { mutableStateOf("") }
+    val itemsList = remember { mutableStateListOf<LedgerItem>() }
 
-    val balance = entries.sumOf { entry -> if (entry.isIncome) entry.amount else -entry.amount }
+    val totalBalance = itemsList.sumOf { if (it.isIncome) it.amount else -it.amount }
 
-    fun submitEntry(isIncome: Boolean) {
-        val parsed = amountText.toDoubleOrNull()
-        if (parsed != null && parsed > 0.0) {
-            val stamp = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())
-            entries.add(
+    val inputColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = textColor,
+        unfocusedTextColor = textColor,
+        cursorColor = accentColor,
+        focusedBorderColor = accentColor,
+        unfocusedBorderColor = textColor.copy(alpha = 0.55f),
+        focusedLabelColor = accentColor,
+        unfocusedLabelColor = textColor.copy(alpha = 0.75f)
+    )
+
+    fun addRecord(isIncome: Boolean) {
+        val value = amountInput.toDoubleOrNull()
+        if (value != null && value > 0.0) {
+            val dateStr = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())
+            itemsList.add(
                 0,
-                ExpenseEntry(
-                    id = System.currentTimeMillis(),
-                    label = noteText.ifBlank { if (isIncome) "Cash In" else "Expense" },
-                    amount = parsed,
+                LedgerItem(
+                    id = System.nanoTime(),
+                    title = titleInput.trim().ifEmpty { if (isIncome) "Cash In" else "Expense" },
+                    amount = value,
                     isIncome = isIncome,
-                    timestamp = stamp
+                    timestamp = dateStr
                 )
             )
-            noteText = ""
-            amountText = ""
+            titleInput = ""
+            amountInput = ""
         }
     }
 
-    Scaffold(
-        containerColor = Color.Transparent
-    ) { innerPadding ->
+    Scaffold(containerColor = Color.Transparent) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -146,45 +155,33 @@ fun ExpenseTrackerScreen(
             }
 
             Text(
-                text = String.format(Locale.US, "Balance: ₱%.2f", balance),
+                text = String.format(Locale.US, "Balance: ₱%.2f", totalBalance),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (balance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
+                fontWeight = FontWeight.Bold,
+                color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
             )
 
             OutlinedTextField(
-                value = noteText,
-                onValueChange = { noteText = it },
-                label = { Text(text = "Description", color = textColor.copy(alpha = 0.78f)) },
+                value = titleInput,
+                onValueChange = { titleInput = it },
+                label = { Text(text = "Item / Note") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = textColor,
-                    unfocusedTextColor = textColor,
-                    cursorColor = accentColor,
-                    focusedBorderColor = accentColor,
-                    unfocusedBorderColor = textColor.copy(alpha = 0.45f)
-                )
+                colors = inputColors
             )
 
             OutlinedTextField(
-                value = amountText,
-                onValueChange = { input ->
-                    if (input.isEmpty() || input.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                        amountText = input
+                value = amountInput,
+                onValueChange = { raw ->
+                    if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                        amountInput = raw
                     }
                 },
-                label = { Text(text = "Amount (₱)", color = textColor.copy(alpha = 0.78f)) },
+                label = { Text(text = "Amount (₱)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = textColor,
-                    unfocusedTextColor = textColor,
-                    cursorColor = accentColor,
-                    focusedBorderColor = accentColor,
-                    unfocusedBorderColor = textColor.copy(alpha = 0.45f)
-                )
+                colors = inputColors
             )
 
             Row(
@@ -192,7 +189,7 @@ fun ExpenseTrackerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = { submitEntry(isIncome = true) },
+                    onClick = { addRecord(isIncome = true) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF16A34A),
@@ -203,7 +200,7 @@ fun ExpenseTrackerScreen(
                 }
 
                 Button(
-                    onClick = { submitEntry(isIncome = false) },
+                    onClick = { addRecord(isIncome = false) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFFDC2626),
@@ -220,7 +217,7 @@ fun ExpenseTrackerScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(entries, key = { it.id }) { item ->
+                items(itemsList, key = { it.id }) { entry ->
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
@@ -230,32 +227,36 @@ fun ExpenseTrackerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = item.label,
-                                    fontWeight = FontWeight.Medium,
+                                    text = entry.title,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = textColor
                                 )
                                 Text(
-                                    text = item.timestamp,
+                                    text = entry.timestamp,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = textColor.copy(alpha = 0.7f)
+                                    color = textColor.copy(alpha = 0.72f)
                                 )
                             }
                             Text(
                                 text = String.format(
                                     Locale.US,
                                     "%s₱%.2f",
-                                    if (item.isIncome) "+" else "-",
-                                    item.amount
+                                    if (entry.isIncome) "+" else "-",
+                                    entry.amount
                                 ),
                                 fontWeight = FontWeight.Bold,
-                                color = if (item.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
+                                color = if (entry.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444),
+                                modifier = Modifier.padding(horizontal = 8.dp)
                             )
+                            TextButton(onClick = { itemsList.remove(entry) }) {
+                                Text(text = "Del", color = textColor.copy(alpha = 0.7f))
+                            }
                         }
                     }
                 }
