@@ -11,6 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,13 +23,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -75,13 +80,28 @@ private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
 private const val GITHUB_LATEST_RELEASE_API =
     "https://api.github.com/repos/drexk/Expenses-Tracker/releases/latest"
 
+private val EXPENSE_CATEGORIES = listOf("Food", "Fare", "School", "Bills", "Misc")
+
 private data class LedgerItem(
     val id: Long,
     val title: String,
+    val category: String,
     val amount: Double,
     val isIncome: Boolean,
     val timestamp: String,
     val dayKey: String
+)
+
+private data class DetectionResult(
+    val category: String,
+    val cleanTitle: String,
+    val isConfident: Boolean
+)
+
+private data class PendingDeduction(
+    val amount: Double,
+    val initialTitle: String,
+    val suggestedCategory: String
 )
 
 private data class UpdateInfo(
@@ -120,6 +140,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 @Composable
 private fun ExpenseTrackerApp(
     isDarkMode: Boolean,
@@ -146,6 +167,9 @@ private fun ExpenseTrackerApp(
         mutableStateOf(prefs.getFloat(KEY_DAILY_DEDUCT, 0f).toDouble())
     }
     var showSettings by remember { mutableStateOf(false) }
+    var showAddCashDialog by remember { mutableStateOf(false) }
+    var pendingDeduction by remember { mutableStateOf<PendingDeduction?>(null) }
+    var editingItem by remember { mutableStateOf<LedgerItem?>(null) }
 
     LaunchedEffect(Unit) {
         val lastDeductDay = prefs.getString(KEY_LAST_DEDUCT_DAY, "") ?: ""
@@ -156,6 +180,7 @@ private fun ExpenseTrackerApp(
                 LedgerItem(
                     id = System.nanoTime(),
                     title = "Daily Deduction",
+                    category = "Bills",
                     amount = dailyDeductAmount,
                     isIncome = false,
                     timestamp = stamp,
@@ -168,9 +193,10 @@ private fun ExpenseTrackerApp(
     }
 
     val totalBalance = itemsList.sumOf { if (it.isIncome) it.amount else -it.amount }
-    val todayNet = itemsList
-        .filter { it.dayKey == todayKey }
-        .sumOf { if (it.isIncome) it.amount else -it.amount }
+    val todayItems = itemsList.filter { it.dayKey == todayKey }
+    val todayIn = todayItems.filter { it.isIncome }.sumOf { it.amount }
+    val todayOut = todayItems.filter { !it.isIncome }.sumOf { it.amount }
+    val todayNet = todayIn - todayOut
 
     val inputColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = textColor,
@@ -182,26 +208,45 @@ private fun ExpenseTrackerApp(
         unfocusedLabelColor = textColor.copy(alpha = 0.75f)
     )
 
-    fun addRecord(isIncome: Boolean) {
+    fun commitEntry(title: String, category: String, amount: Double, isIncome: Boolean) {
+        val now = Date()
+        val dateStr = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(now)
+        val currentDay = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        itemsList.add(
+            0,
+            LedgerItem(
+                id = System.nanoTime(),
+                title = title,
+                category = category,
+                amount = amount,
+                isIncome = isIncome,
+                timestamp = dateStr,
+                dayKey = currentDay
+            )
+        )
+        saveEntries(prefs, itemsList)
+    }
+
+    fun handleDeductClick() {
         val value = amountInput.toDoubleOrNull()
         if (value != null && value > 0.0) {
-            val now = Date()
-            val dateStr = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(now)
-            val currentDay = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
-            itemsList.add(
-                0,
-                LedgerItem(
-                    id = System.nanoTime(),
-                    title = titleInput.trim().ifEmpty { if (isIncome) "Cash In" else "Expense" },
+            val detection = detectCategoryAndName(titleInput)
+            if (detection.isConfident) {
+                commitEntry(
+                    title = detection.cleanTitle,
+                    category = detection.category,
                     amount = value,
-                    isIncome = isIncome,
-                    timestamp = dateStr,
-                    dayKey = currentDay
+                    isIncome = false
                 )
-            )
-            saveEntries(prefs, itemsList)
-            titleInput = ""
-            amountInput = ""
+                titleInput = ""
+                amountInput = ""
+            } else {
+                pendingDeduction = PendingDeduction(
+                    amount = value,
+                    initialTitle = detection.cleanTitle,
+                    suggestedCategory = detection.category
+                )
+            }
         }
     }
 
@@ -231,8 +276,19 @@ private fun ExpenseTrackerApp(
                         color = textColor.copy(alpha = 0.65f)
                     )
                 }
-                OutlinedButton(onClick = { showSettings = true }) {
-                    Text(text = "Settings", color = textColor)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { showAddCashDialog = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color(0xFFFFFFFF)
+                        )
+                    ) {
+                        Text(text = "+ Cash")
+                    }
+                    OutlinedButton(onClick = { showSettings = true }) {
+                        Text(text = "Settings", color = textColor)
+                    }
                 }
             }
 
@@ -249,7 +305,7 @@ private fun ExpenseTrackerApp(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = String.format(Locale.US, "Balance: ₱%.2f", totalBalance),
+                        text = String.format(Locale.US, "Wallet Balance: ₱%.2f", totalBalance),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
@@ -259,23 +315,35 @@ private fun ExpenseTrackerApp(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
+                            text = String.format(Locale.US, "Today In: +₱%.2f", todayIn),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF22C55E)
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Today Out: -₱%.2f", todayOut),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFEF4444)
+                        )
+                        Text(
                             text = String.format(
                                 Locale.US,
-                                "Today: %s₱%.2f",
+                                "Net: %s₱%.2f",
                                 if (todayNet >= 0.0) "+" else "-",
                                 abs(todayNet)
                             ),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (todayNet >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
                         )
-                        if (dailyDeductAmount > 0.0) {
-                            Text(
-                                text = String.format(Locale.US, "Daily: -₱%.2f/day", dailyDeductAmount),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = textColor.copy(alpha = 0.75f)
-                            )
-                        }
+                    }
+                    if (dailyDeductAmount > 0.0) {
+                        Text(
+                            text = String.format(Locale.US, "Auto-Deduct: -₱%.2f/day", dailyDeductAmount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColor.copy(alpha = 0.72f)
+                        )
                     }
                 }
             }
@@ -283,7 +351,7 @@ private fun ExpenseTrackerApp(
             OutlinedTextField(
                 value = titleInput,
                 onValueChange = { titleInput = it },
-                label = { Text(text = "Item / Note") },
+                label = { Text(text = "Product / Expense Name (auto-categorized)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = inputColors
@@ -296,38 +364,22 @@ private fun ExpenseTrackerApp(
                         amountInput = raw
                     }
                 },
-                label = { Text(text = "Amount (₱)") },
+                label = { Text(text = "Expense Amount (₱)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
                 colors = inputColors
             )
 
-            Row(
+            Button(
+                onClick = { handleDeductClick() },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFDC2626),
+                    contentColor = Color(0xFFFFFFFF)
+                )
             ) {
-                Button(
-                    onClick = { addRecord(isIncome = true) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF16A34A),
-                        contentColor = Color(0xFFFFFFFF)
-                    )
-                ) {
-                    Text(text = "+ Add")
-                }
-
-                Button(
-                    onClick = { addRecord(isIncome = false) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFDC2626),
-                        contentColor = Color(0xFFFFFFFF)
-                    )
-                ) {
-                    Text(text = "- Deduct")
-                }
+                Text(text = "- Deduct Expense")
             }
 
             Spacer(modifier = Modifier.height(2.dp))
@@ -357,7 +409,7 @@ private fun ExpenseTrackerApp(
                                     color = textColor
                                 )
                                 Text(
-                                    text = entry.timestamp,
+                                    text = "${entry.category} • ${entry.timestamp}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = textColor.copy(alpha = 0.72f)
                                 )
@@ -371,8 +423,11 @@ private fun ExpenseTrackerApp(
                                 ),
                                 fontWeight = FontWeight.Bold,
                                 color = if (entry.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444),
-                                modifier = Modifier.padding(horizontal = 8.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp)
                             )
+                            TextButton(onClick = { editingItem = entry }) {
+                                Text(text = "Edit", color = accentColor)
+                            }
                             TextButton(
                                 onClick = {
                                     itemsList.remove(entry)
@@ -388,6 +443,69 @@ private fun ExpenseTrackerApp(
         }
     }
 
+    if (showAddCashDialog) {
+        AddCashDialog(
+            isDarkMode = isDarkMode,
+            textColor = textColor,
+            accentColor = accentColor,
+            inputColors = inputColors,
+            onConfirmAddCash = { sourceNote: String, cashAmount: Double ->
+                commitEntry(
+                    title = sourceNote.trim().ifEmpty { "Wallet Cash In" },
+                    category = "Cash In",
+                    amount = cashAmount,
+                    isIncome = true
+                )
+                showAddCashDialog = false
+            },
+            onDismiss = { showAddCashDialog = false }
+        )
+    }
+
+    if (pendingDeduction != null) {
+        ConfirmDeductionDialog(
+            pending = pendingDeduction!!,
+            isDarkMode = isDarkMode,
+            textColor = textColor,
+            accentColor = accentColor,
+            inputColors = inputColors,
+            onConfirm = { finalTitle: String, finalCategory: String ->
+                commitEntry(
+                    title = finalTitle.trim().ifEmpty { "Unnamed Item" },
+                    category = finalCategory,
+                    amount = pendingDeduction!!.amount,
+                    isIncome = false
+                )
+                titleInput = ""
+                amountInput = ""
+                pendingDeduction = null
+            },
+            onDismiss = { pendingDeduction = null }
+        )
+    }
+
+    if (editingItem != null) {
+        EditEntryDialog(
+            item = editingItem!!,
+            isDarkMode = isDarkMode,
+            textColor = textColor,
+            accentColor = accentColor,
+            inputColors = inputColors,
+            onSave = { updatedTitle: String, updatedCategory: String ->
+                val idx = itemsList.indexOfFirst { it.id == editingItem!!.id }
+                if (idx >= 0) {
+                    itemsList[idx] = itemsList[idx].copy(
+                        title = updatedTitle.trim().ifEmpty { itemsList[idx].title },
+                        category = updatedCategory
+                    )
+                    saveEntries(prefs, itemsList)
+                }
+                editingItem = null
+            },
+            onDismiss = { editingItem = null }
+        )
+    }
+
     if (showSettings) {
         SettingsDialog(
             isDarkMode = isDarkMode,
@@ -401,6 +519,15 @@ private fun ExpenseTrackerApp(
             textColor = textColor,
             accentColor = accentColor,
             inputColors = inputColors,
+            onExportLogs = {
+                val report = buildExportSummary(itemsList, totalBalance)
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Expense Tracker Logs ($todayKey)")
+                    putExtra(Intent.EXTRA_TEXT, report)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Export Expense Logs"))
+            },
             onCheckUpdate = { onResult: (Result<UpdateInfo>) -> Unit ->
                 coroutineScope.launch {
                     val result = fetchLatestGithubRelease(appVersion)
@@ -425,6 +552,207 @@ private fun ExpenseTrackerApp(
         )
     }
 }
+
+@Composable
+private fun AddCashDialog(
+    isDarkMode: Boolean,
+    textColor: Color,
+    accentColor: Color,
+    inputColors: TextFieldColors,
+    onConfirmAddCash: (String, Double) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    var sourceInput by remember { mutableStateOf("") }
+    var cashInput by remember { mutableStateOf("") }
+    val parsed = cashInput.toDoubleOrNull() ?: 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogContainer,
+        title = {
+            Text(text = "Add Wallet Cash", fontWeight = FontWeight.Bold, color = textColor)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Only add cash that is physically in your wallet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColor.copy(alpha = 0.8f)
+                )
+                OutlinedTextField(
+                    value = sourceInput,
+                    onValueChange = { sourceInput = it },
+                    label = { Text(text = "Source (e.g., Allowance, Salary)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = inputColors
+                )
+                OutlinedTextField(
+                    value = cashInput,
+                    onValueChange = { raw ->
+                        if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            cashInput = raw
+                        }
+                    },
+                    label = { Text(text = "Cash Amount (₱)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = inputColors
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = parsed > 0.0,
+                onClick = { onConfirmAddCash(sourceInput, parsed) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF16A34A),
+                    contentColor = Color(0xFFFFFFFF)
+                )
+            ) {
+                Text(text = "Confirm Cash In")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = accentColor)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConfirmDeductionDialog(
+    pending: PendingDeduction,
+    isDarkMode: Boolean,
+    textColor: Color,
+    accentColor: Color,
+    inputColors: TextFieldColors,
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    var productName by remember { mutableStateOf(pending.initialTitle) }
+    var selectedCategory by remember { mutableStateOf(pending.suggestedCategory) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogContainer,
+        title = {
+            Text(text = "Confirm Item & Category", fontWeight = FontWeight.Bold, color = textColor)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "Unsure where to file ₱%.2f. Name the product and pick its category:",
+                        pending.amount
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColor.copy(alpha = 0.85f)
+                )
+                OutlinedTextField(
+                    value = productName,
+                    onValueChange = { productName = it },
+                    label = { Text(text = "Product Name (e.g., Jacket)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = inputColors
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EXPENSE_CATEGORIES.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(text = cat) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = productName.trim().isNotEmpty(),
+                onClick = { onConfirm(productName, selectedCategory) }
+            ) {
+                Text(text = "Save Expense")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = accentColor)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditEntryDialog(
+    item: LedgerItem,
+    isDarkMode: Boolean,
+    textColor: Color,
+    accentColor: Color,
+    inputColors: TextFieldColors,
+    onSave: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
+    var nameInput by remember { mutableStateOf(item.title) }
+    var categoryInput by remember { mutableStateOf(item.category) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dialogContainer,
+        title = {
+            Text(text = "Fix Entry Name / Category", fontWeight = FontWeight.Bold, color = textColor)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text(text = "Product / Note Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = inputColors
+                )
+                if (!item.isIncome) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EXPENSE_CATEGORIES.forEach { cat ->
+                            FilterChip(
+                                selected = categoryInput == cat,
+                                onClick = { categoryInput = cat },
+                                label = { Text(text = cat) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(nameInput, categoryInput) }) {
+                Text(text = "Update")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel", color = accentColor)
+            }
+        }
+    )
+}
+
 @Composable
 private fun SettingsDialog(
     isDarkMode: Boolean,
@@ -435,13 +763,13 @@ private fun SettingsDialog(
     textColor: Color,
     accentColor: Color,
     inputColors: TextFieldColors,
+    onExportLogs: () -> Unit,
     onCheckUpdate: ((Result<UpdateInfo>) -> Unit) -> Unit,
     onOpenDownloadUrl: (String) -> Unit,
     onConfirmReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val dialogContainer = if (isDarkMode) Color(0xFF1E293B) else Color(0xFFFFFFFF)
-
     var dailyInput by remember {
         mutableStateOf(
             if (currentDailyDeduct > 0.0) String.format(Locale.US, "%.2f", currentDailyDeduct) else ""
@@ -456,14 +784,13 @@ private fun SettingsDialog(
         onDismissRequest = onDismiss,
         containerColor = dialogContainer,
         title = {
-            Text(
-                text = "Settings & App Info",
-                fontWeight = FontWeight.Bold,
-                color = textColor
-            )
+            Text(text = "Settings & App Info", fontWeight = FontWeight.Bold, color = textColor)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -485,11 +812,7 @@ private fun SettingsDialog(
 
                 HorizontalDivider(color = textColor.copy(alpha = 0.15f))
 
-                Text(
-                    text = "Daily Auto-Deduction (₱)",
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor
-                )
+                Text(text = "Daily Auto-Deduction (₱)", fontWeight = FontWeight.SemiBold, color = textColor)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -508,23 +831,23 @@ private fun SettingsDialog(
                         modifier = Modifier.weight(1f),
                         colors = inputColors
                     )
-                    Button(
-                        onClick = {
-                            val parsed = dailyInput.toDoubleOrNull() ?: 0.0
-                            onSaveDailyDeduct(parsed)
-                        }
-                    ) {
+                    Button(onClick = { onSaveDailyDeduct(dailyInput.toDoubleOrNull() ?: 0.0) }) {
                         Text(text = "Save")
                     }
                 }
 
                 HorizontalDivider(color = textColor.copy(alpha = 0.15f))
 
-                Text(
-                    text = "Installed Version: v$appVersion",
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor
-                )
+                OutlinedButton(
+                    onClick = onExportLogs,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = "Export / Share Logs", color = textColor)
+                }
+
+                HorizontalDivider(color = textColor.copy(alpha = 0.15f))
+
+                Text(text = "Installed Version: v$appVersion", fontWeight = FontWeight.SemiBold, color = textColor)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -551,15 +874,11 @@ private fun SettingsDialog(
                         }
                     ) {
                         if (isCheckingUpdate) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(text = "Check for Updates", color = textColor)
                     }
-
                     if (availableUpdateUrl != null) {
                         Button(onClick = { onOpenDownloadUrl(availableUpdateUrl!!) }) {
                             Text(text = "Download")
@@ -615,12 +934,86 @@ private fun SettingsDialog(
     )
 }
 
+private fun detectCategoryAndName(rawInput: String): DetectionResult {
+    val clean = rawInput.trim()
+    if (clean.isEmpty()) {
+        return DetectionResult(category = "Misc", cleanTitle = "", isConfident = false)
+    }
+    val lower = clean.lowercase(Locale.US)
+    val formattedTitle = clean.replaceFirstChar {
+        if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+    }
+
+    val foodWords = listOf(
+        "food", "lunch", "dinner", "breakfast", "snack", "coffee", "rice",
+        "meal", "drink", "milk tea", "bread", "burger", "noodles", "viand", "ulam", "water bottle"
+    )
+    val fareWords = listOf(
+        "fare", "jeep", "jeepney", "bus", "trike", "tricycle", "grab", "taxi",
+        "gas", "fuel", "petrol", "toll", "ride", "commute", "pamasahe"
+    )
+    val schoolWords = listOf(
+        "school", "tuition", "book", "notebook", "pen", "pencil", "paper",
+        "print", "printing", "project", "uniform", "lab", "exam", "bond paper"
+    )
+    val billsWords = listOf(
+        "bill", "electric", "electricity", "water bill", "wifi", "internet",
+        "load", "data", "rent", "power", "utility", "subscription"
+    )
+
+    val matchedCategories = mutableListOf<String>()
+    if (foodWords.any { lower.contains(it) }) matchedCategories.add("Food")
+    if (fareWords.any { lower.contains(it) }) matchedCategories.add("Fare")
+    if (schoolWords.any { lower.contains(it) }) matchedCategories.add("School")
+    if (billsWords.any { lower.contains(it) }) matchedCategories.add("Bills")
+
+    return when {
+        matchedCategories.size == 1 -> DetectionResult(
+            category = matchedCategories.first(),
+            cleanTitle = formattedTitle,
+            isConfident = true
+        )
+        matchedCategories.size > 1 -> DetectionResult(
+            category = matchedCategories.first(),
+            cleanTitle = formattedTitle,
+            isConfident = false
+        )
+        else -> DetectionResult(
+            category = "Misc",
+            cleanTitle = formattedTitle,
+            isConfident = true
+        )
+    }
+}
+
+private fun buildExportSummary(list: List<LedgerItem>, balance: Double): String {
+    val sb = StringBuilder()
+    sb.appendLine(String.format(Locale.US, "Wallet Balance: ₱%.2f", balance))
+    sb.appendLine("----------------------------------------")
+    for (item in list) {
+        val sign = if (item.isIncome) "+" else "-"
+        sb.appendLine(
+            String.format(
+                Locale.US,
+                "%s | %s (%s) | %s₱%.2f",
+                item.timestamp,
+                item.title,
+                item.category,
+                sign,
+                item.amount
+            )
+        )
+    }
+    return sb.toString()
+}
+
 private fun saveEntries(prefs: SharedPreferences, list: List<LedgerItem>) {
     val array = JSONArray()
     for (item in list) {
         val obj = JSONObject().apply {
             put("id", item.id)
             put("title", item.title)
+            put("category", item.category)
             put("amount", item.amount)
             put("isIncome", item.isIncome)
             put("timestamp", item.timestamp)
@@ -642,6 +1035,10 @@ private fun loadEntries(prefs: SharedPreferences): List<LedgerItem> {
                 LedgerItem(
                     id = obj.optLong("id", System.nanoTime() + i),
                     title = obj.optString("title", "Entry"),
+                    category = obj.optString(
+                        "category",
+                        if (obj.optBoolean("isIncome", false)) "Cash In" else "Misc"
+                    ),
                     amount = obj.optDouble("amount", 0.0),
                     isIncome = obj.optBoolean("isIncome", false),
                     timestamp = obj.optString("timestamp", ""),
@@ -669,7 +1066,7 @@ private fun getInstalledAppVersion(context: Context): String {
         info.versionName ?: "1.0"
     } catch (_: Exception) {
         "1.0"
-    }
+ }
 }
 
 private suspend fun fetchLatestGithubRelease(currentVersion: String): Result<UpdateInfo> =
@@ -720,4 +1117,3 @@ private suspend fun fetchLatestGithubRelease(currentVersion: String): Result<Upd
             Result.failure(e)
         }
     }
-    
