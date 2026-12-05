@@ -28,6 +28,33 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Ensure visible APK icon preview
+        run: |
+          MANIFEST="app/src/main/AndroidManifest.xml"
+          FG_PNG=$(find app/src/main/res -name "ic_launcher_foreground.png" | head -n 1)
+
+          if [ -n "$FG_PNG" ]; then
+            for d in app/src/main/res/mipmap-*; do
+              if [ -d "$d" ]; then
+                cp "$FG_PNG" "$d/ic_launcher_preview.png"
+              fi
+            done
+          fi
+
+          if [ -f "$MANIFEST" ] && [ -n "$FG_PNG" ]; then
+            if grep -q "android:icon=" "$MANIFEST"; then
+              sed -i 's|android:icon="[^"]*"|android:icon="@mipmap/ic_launcher_preview"|g' "$MANIFEST"
+            else
+              sed -i 's|<application|<application android:icon="@mipmap/ic_launcher_preview"|' "$MANIFEST"
+            fi
+
+            if grep -q "android:roundIcon=" "$MANIFEST"; then
+              sed -i 's|android:roundIcon="[^"]*"|android:roundIcon="@mipmap/ic_launcher_preview"|g' "$MANIFEST"
+            else
+              sed -i 's|<application|<application android:roundIcon="@mipmap/ic_launcher_preview"|' "$MANIFEST"
+            fi
+          fi
+
       - name: Auto-Increment Version & Tag
         id: version
         run: |
@@ -70,6 +97,13 @@ jobs:
             gradle assembleDebug --no-daemon
           fi
 
+      - name: Rename APK to Expense-Tracker.apk
+        run: |
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          APK_DST="app/build/outputs/apk/debug/Expense-Tracker.apk"
+          cp "$APK_SRC" "$APK_DST"
+          ls -lh "$APK_DST"
+
       - name: Create & Push Git Tag
         run: |
           git config user.name "github-actions[bot]"
@@ -87,5 +121,5 @@ jobs:
             - Separated `+ Cash` dialog from `- Deduct Expense`
             - Auto-categorization (`Food`, `Fare`, `School`, `Bills`, `Wear`, `Misc`) with double-confirmed keyword learning and item editing
             - Today In / Out / Net summary with percentage ring & log export
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/debug/Expense-Tracker.apk
           
