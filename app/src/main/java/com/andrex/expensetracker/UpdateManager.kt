@@ -15,75 +15,107 @@ data class ReleaseInfo(val tagName: String, val apkUrl: String)
 
 object UpdateManager {
     private const val GITHUB_API_URL =
-        "https://api.github.com/repos/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/releases/latest"
+        "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
 
     private val client = OkHttpClient()
 
-    suspend fun checkForUpdate(currentVersion: String): ReleaseInfo? = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(currentVersion: String): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder().url(GITHUB_API_URL).build()
+            val request = Request.Builder()
+                .url(GITHUB_API_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Expense-Tracker-Android")
+                .build()
+
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val json = JSONObject(response.body?.string() ?: return@withContext null)
-                val latestTag = json.getString("tag_name").removePrefix("v")
-                if (latestTag != currentVersion) {
-                    val assets = json.getJSONArray("assets")
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(i)
-                        val name = asset.getString("name")
-                        if (name.endsWith(".apk")) {
-                            return@withContext ReleaseInfo(
-                                tagName = latestTag,
-                                apkUrl = asset.getString("browser_download_url")
-                            )
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("GitHub API HTTP ${response.code}"))
+                }
+                val bodyStr = response.body?.string()
+                    ?: return@withContext Result.failure(Exception("Empty response"))
+                val json = JSONObject(bodyStr)
+                val rawTag = json.optString("tag_name", "")
+                val cleanLatest = rawTag.removePrefix("v").trim()
+                val cleanCurrent = currentVersion.removePrefix("v").trim()
+
+                if (cleanLatest.isNotEmpty() && cleanLatest != cleanCurrent) {
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.getJSONObject(i)
+                            val name = asset.optString("name", "")
+                            if (name.endsWith(".apk", ignoreCase = true)) {
+                                return@withContext Result.success(
+                                    ReleaseInfo(
+                                        tagName = if (rawTag.startsWith("v")) rawTag else "v$cleanLatest",
+                                        apkUrl = asset.getString("browser_download_url")
+                                    )
+                                )
+                            }
                         }
                     }
+                    return@withContext Result.failure(Exception("Release $rawTag has no APK asset yet"))
                 }
+                Result.success(null)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Result.failure(e)
         }
-        null
     }
 
     suspend fun downloadAndInstallApk(
         context: Context,
         apkUrl: String,
         onProgress: (Float) -> Unit
-    ) = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(apkUrl).build()
-        client.newCall(request).execute().use { response ->
-            val body = response.body ?: return@withContext
-            val totalBytes = body.contentLength()
-            val apkFile = File(context.cacheDir, "Expense-Tracker-Update.apk")
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(apkUrl)
+                .header("User-Agent", "Expense-Tracker-Android")
+                .build()
 
-            body.byteStream().use { input ->
-                FileOutputStream(apkFile).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var bytesRead: Int
-                    var downloaded = 0L
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        downloaded += bytesRead
-                        if (totalBytes > 0) {
-                            onProgress(downloaded.toFloat() / totalBytes.toFloat())
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("Download failed: HTTP ${response.code}"))
+                }
+                val body = response.body
+                    ?: return@withContext Result.failure(Exception("Empty APK stream"))
+                val totalBytes = body.contentLength()
+                val apkFile = File(context.cacheDir, "Expense-Tracker-Update.apk")
+
+                body.byteStream().use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buffer = ByteArray(8 * 1024)
+                        var bytesRead: Int
+                        var downloaded = 0L
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            downloaded += bytesRead
+                            if (totalBytes > 0) {
+                                withContext(Dispatchers.Main) {
+                                    onProgress(downloaded.toFloat() / totalBytes.toFloat())
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            withContext(Dispatchers.Main) {
-                val uri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    apkFile
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                withContext(Dispatchers.Main) {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        apkFile
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    }
+                    context.startActivity(installIntent)
                 }
-                context.startActivity(installIntent)
+                Result.success(Unit)
             }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }
