@@ -66,7 +66,7 @@ jobs:
 
           cw, ch = img.size
           side = max(cw, ch)
-          square = Image.new("RGBA", (side, side), bg_corner)
+          square = Image.new("RGBA", (side, side), (15, 118, 110, 255))
           square.paste(img, ((side - cw) // 2, (side - ch) // 2))
           square = square.resize((512, 512), Image.Resampling.LANCZOS)
 
@@ -106,6 +106,9 @@ jobs:
                   manifest = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', manifest)
               else:
                   manifest = manifest.replace('<application', '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
+
+              if 'android:theme=' not in manifest:
+                  manifest = manifest.replace('<application', '<application android:theme="@style/Theme.ExpenseTracker"', 1)
 
               with open(manifest_path, "w", encoding="utf-8") as f:
                   f.write(manifest)
