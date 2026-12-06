@@ -1,4 +1,4 @@
-package com.drexkie.expensetracker
+package com.andrex.expensetracker
 
 import android.content.Context
 import android.content.Intent
@@ -7,13 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -23,34 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -94,6 +62,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,12 +120,9 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Wallet Balance", style = MaterialTheme.typography.labelMedium)
+                        Text("Current Balance", style = MaterialTheme.typography.labelMedium)
                         Text(
                             text = String.format(Locale.US, "₱%,.2f", totalBalance),
                             style = MaterialTheme.typography.headlineMedium,
@@ -176,7 +142,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                         onValueChange = { itemTitle = it },
                         label = { Text("Item") },
                         singleLine = true,
-                        colors = themedFieldColors(isDarkMode),
                         modifier = Modifier.weight(1.3f)
                     )
                     OutlinedTextField(
@@ -188,7 +153,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                         },
                         label = { Text("₱") },
                         singleLine = true,
-                        colors = themedFieldColors(isDarkMode),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(0.9f)
                     )
@@ -231,7 +195,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
 
         if (showCashDialog) {
             AddCashDialog(
-                isDarkMode = isDarkMode,
                 onDismiss = { showCashDialog = false },
                 onAddCash = { added ->
                     totalBalance += added
@@ -244,7 +207,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         editingLog?.let { target ->
             EditExpenseDialog(
                 entry = target,
-                isDarkMode = isDarkMode,
                 onDismiss = { editingLog = null },
                 onSaveEdit = { newTitle, newAmount ->
                     val diff = target.amount - newAmount
@@ -315,10 +277,7 @@ private fun ExpenseRowCard(
     entry: ExpenseLog,
     onEdit: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -342,10 +301,10 @@ private fun ExpenseRowCard(
     }
 }
 
+
 @Composable
 private fun EditExpenseDialog(
     entry: ExpenseLog,
-    isDarkMode: Boolean,
     onDismiss: () -> Unit,
     onSaveEdit: (String, Double) -> Unit,
     onDeleteEntry: () -> Unit
@@ -365,8 +324,7 @@ private fun EditExpenseDialog(
                     value = titleInput,
                     onValueChange = { titleInput = it },
                     label = { Text("Item") },
-                    singleLine = true,
-                    colors = themedFieldColors(isDarkMode)
+                    singleLine = true
                 )
                 OutlinedTextField(
                     value = amountInput,
@@ -377,7 +335,6 @@ private fun EditExpenseDialog(
                     },
                     label = { Text("Amount (₱)") },
                     singleLine = true,
-                    colors = themedFieldColors(isDarkMode),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
                 if (!confirmDelete) {
@@ -417,7 +374,6 @@ private fun EditExpenseDialog(
 
 @Composable
 private fun AddCashDialog(
-    isDarkMode: Boolean,
     onDismiss: () -> Unit,
     onAddCash: (Double) -> Unit
 ) {
@@ -435,7 +391,6 @@ private fun AddCashDialog(
                 },
                 label = { Text("Amount") },
                 singleLine = true,
-                colors = themedFieldColors(isDarkMode),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
         },
@@ -504,7 +459,6 @@ private fun SettingsDialog(
                         },
                         label = { Text("0.00 = Off") },
                         singleLine = true,
-                        colors = themedFieldColors(isDarkMode),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
@@ -561,7 +515,6 @@ private fun SettingsDialog(
                         onValueChange = { deleteConfirm = it },
                         label = { Text("Type DELETE") },
                         singleLine = true,
-                        colors = themedFieldColors(isDarkMode),
                         modifier = Modifier.weight(1f)
                     )
                     Button(
@@ -578,12 +531,6 @@ private fun SettingsDialog(
         }
     )
 }
-
-@Composable
-private fun themedFieldColors(isDarkMode: Boolean) = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = if (isDarkMode) Color.White else Color.Black,
-    unfocusedTextColor = if (isDarkMode) Color.White else Color.Black
-)
 
 private suspend fun fetchLatestReleaseStatus(): String = withContext(Dispatchers.IO) {
     val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
@@ -709,4 +656,7 @@ private fun persistState(
 private fun formatDate(millis: Long): String {
     return SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(Date(millis))
 }
+
+
+
 
