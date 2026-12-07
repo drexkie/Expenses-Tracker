@@ -3,6 +3,6 @@
     <style name="Theme.ExpenseTracker" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0D1117</item>
         <item name="android:windowSplashScreenBackground">#0D1117</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">#0F766E</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#2AB4A5</item>
     </style>
 </resources>
