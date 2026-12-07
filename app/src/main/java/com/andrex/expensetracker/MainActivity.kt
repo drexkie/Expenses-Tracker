@@ -1,64 +1,45 @@
-    package com.andrex.expensetracker
+package com.andrex.expensetracker
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
-import java.util.Calendar
 import java.util.Locale
 
-private const val PREFS_NAME = "expense_tracker_prefs"
-private const val KEY_BALANCE = "total_balance"
-private const val KEY_DAILY_DEDUCTION = "daily_deduction"
-private const val KEY_DARK_MODE = "dark_mode"
-private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
-private const val KEY_CUSTOM_RULES_JSON = "custom_category_rules_json"
-private const val KEY_LAST_SEEN_WHATS_NEW_VER = "last_seen_whats_new_ver"
-private const val KEY_LAST_SEEN_TUTORIAL_VER = "last_seen_tutorial_ver"
-private const val KEY_DELETED_HARDWIRED_ITEMS_JSON = "deleted_hardwired_items_json"
-
-internal val VERSION_TAG = "v${BuildConfig.VERSION_NAME}"
-internal val APP_VERSION = "$VERSION_TAG (Build ${BuildConfig.VERSION_CODE})"
-internal const val REPO_RELEASES_URL = "https://github.com/drexkie/Expenses-Tracker/releases/latest"
-internal const val LATEST_RELEASE_API = "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
-
-internal val CATEGORIES = listOf("Food", "Fare", "Bills", "Shopping", "Load", "Others")
-
-data class ExpenseLog(
-    val id: Long,
-    val title: String,
-    val amount: Double,
-    val category: String,
-    val timestamp: Long,
-    val isIncome: Boolean = false
-)
-
 class MainActivity : ComponentActivity() {
+
+    private val requestNotificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        DailyReviewWorker.schedule10PMReview(this)
+
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         setContent {
             ExpenseTrackerApp(prefs = prefs)
@@ -76,7 +57,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     var totalBalance by remember { mutableStateOf(readSafeDouble(prefs, KEY_BALANCE, 0.0)) }
     var dailyDeduction by remember { mutableStateOf(readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)) }
     var customRules by remember { mutableStateOf(loadCustomRules(prefs)) }
-    var deletedHardwiredItems by remember { mutableStateOf(loadDeletedHardwiredItems(prefs)) }
     var expenses by remember {
         mutableStateOf(applyDailyDeductionIfNeeded(prefs, loadExpenses(prefs)).second)
     }
@@ -95,7 +75,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         val (updatedBalance, updatedList) = applyDailyDeductionIfNeeded(prefs, expenses)
         totalBalance = updatedBalance
         expenses = updatedList
-        persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+        persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
 
         if (showWhatsNewDialog) {
             val fetchedNotes = fetchCurrentReleaseNotes(VERSION_TAG)
@@ -126,51 +106,19 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
     }
 
-    val selectedDateTotals: Pair<Double, Double>? = remember(expenses, selectedDateKey) {
+    val selectedDateTotals = remember(expenses, selectedDateKey) {
         val activeKey = selectedDateKey ?: return@remember null
         val dayLogs = expenses.filter { toDateKey(it.timestamp) == activeKey }
-        val spent: Double = dayLogs.filter { !it.isIncome }.sumOf { it.amount }
-        val added: Double = dayLogs.filter { it.isIncome }.sumOf { it.amount }
-        Pair(spent, added)
+        val spent = dayLogs.filter { !it.isIncome }.sumOf { it.amount }
+        val added = dayLogs.filter { it.isIncome }.sumOf { it.amount }
+        spent to added
     }
 
-    val periodTotals: Triple<Double, Double, Double> = remember(expenses) {
-        val now = Calendar.getInstance()
-        val startOfDay = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val startOfWeek = (now.clone() as Calendar).apply {
-            firstDayOfWeek = Calendar.MONDAY
-            set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val startOfMonth = (now.clone() as Calendar).apply {
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val todaySpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
-        val weekSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
-        val monthSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
-        Triple(todaySpent, weekSpent, monthSpent)
-    }
+    val periodTotals = remember(expenses) { computePeriodTotals(expenses) }
 
     fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean) {
-        val updatedRules = if (rememberRule) {
-            customRules + (title.lowercase(Locale.US) to category)
-        } else {
-            customRules
+        if (rememberRule) {
+            customRules = customRules + (title.lowercase(Locale.US) to category)
         }
         val entry = ExpenseLog(
             id = System.nanoTime(),
@@ -180,12 +128,11 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             timestamp = System.currentTimeMillis(),
             isIncome = false
         )
-        customRules = updatedRules
         expenses = listOf(entry) + expenses
         totalBalance -= amount
         itemTitle = ""
         itemAmount = ""
-        persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+        persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
     }
 
     MaterialTheme(colorScheme = colorScheme) {
@@ -216,193 +163,45 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Current Balance", style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            text = String.format(Locale.US, "₱%,.2f", totalBalance),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Today", style = MaterialTheme.typography.labelSmall)
-                                Text(
-                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.first),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFEF4444)
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("This Week", style = MaterialTheme.typography.labelSmall)
-                                Text(
-                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.second),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF22C55E)
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("This Month", style = MaterialTheme.typography.labelSmall)
-                                Text(
-                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.third),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF22C55E)
-                                )
-                            }
-                        }
-                    }
-                }
+                BalanceSummaryCard(totalBalance = totalBalance, periodTotals = periodTotals)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = itemTitle,
-                        onValueChange = { itemTitle = it },
-                        label = { Text("Item") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.3f)
-                    )
-                    OutlinedTextField(
-                        value = itemAmount,
-                        onValueChange = { raw ->
-                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                                itemAmount = raw
-                            }
-                        },
-                        label = { Text("₱") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(0.9f)
-                    )
-                    FilledIconButton(
-                        onClick = {
-                            val parsed = itemAmount.toDoubleOrNull() ?: 0.0
-                            val cleanTitle = itemTitle.trim()
-                            val normalizedKey = cleanTitle.lowercase(Locale.US)
-                            if (deletedHardwiredItems.any { it.title.lowercase(Locale.US) == normalizedKey && !it.isIncome }) {
-                                Toast.makeText(
-                                    context,
-                                    "\"$cleanTitle\" is locked as deleted in the hardwired registry.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } else if (cleanTitle.isNotEmpty() && parsed > 0.0) {
-                                val detected = detectCategory(cleanTitle, customRules)
-                                if (detected != null) {
-                                    commitExpense(cleanTitle, parsed, detected, false)
-                                } else {
-                                    pendingExpense = cleanTitle to parsed
-                                }
+                QuickEntryRow(
+                    itemTitle = itemTitle,
+                    itemAmount = itemAmount,
+                    onTitleChange = { itemTitle = it },
+                    onAmountChange = { itemAmount = it },
+                    onSubmit = {
+                        val parsed = itemAmount.toDoubleOrNull() ?: 0.0
+                        val cleanTitle = itemTitle.trim()
+                        if (cleanTitle.isNotEmpty() && parsed > 0.0) {
+                            val detected = detectCategory(cleanTitle, customRules)
+                            if (detected != null) {
+                                commitExpense(cleanTitle, parsed, detected, false)
+                            } else {
+                                pendingExpense = cleanTitle to parsed
                             }
                         }
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Expense")
                     }
-                }
+                )
 
                 selectedDateKey?.let { activeKey ->
-                    val totals = selectedDateTotals ?: Pair(0.0, 0.0)
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Date Filter: ${formatDisplayDateKey(activeKey)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            IconButton(onClick = { selectedDateKey = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear Date Filter")
-                            }
-                        }
-                    }
+                    DateFilterBanner(
+                        activeKey = activeKey,
+                        totals = selectedDateTotals ?: (0.0 to 0.0),
+                        onClear = { selectedDateKey = null }
+                    )
                 }
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("All") + CATEGORIES) { cat ->
-                        FilterChip(
-                            selected = selectedFilter == cat,
-                            onClick = { selectedFilter = cat },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
+                CategoryFilterRow(
+                    selectedFilter = selectedFilter,
+                    onSelectFilter = { selectedFilter = it }
+                )
 
-                if (filteredExpenses.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val emptyMsg = selectedDateKey?.let {
-                            "No logs recorded on ${formatDisplayDateKey(it)}."
-                        } ?: "No logs found."
-                        Text(
-                            text = emptyMsg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(items = filteredExpenses, key = { it.id }) { entry ->
-                            val amountColor = if (entry.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
-                            val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(entry.title, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "${entry.category} • ${formatDate(entry.timestamp)}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                    Text(
-                                        text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
-                                        fontWeight = FontWeight.Bold,
-                                        color = amountColor,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                    IconButton(onClick = { editingLog = entry }, modifier = Modifier.size(36.dp)) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Edit")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                ExpenseLogsList(
+                    filteredExpenses = filteredExpenses,
+                    selectedDateKey = selectedDateKey,
+                    onEditClick = { editingLog = it }
+                )
             }
         }
 
@@ -457,7 +256,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     )
                     expenses = listOf(cashEntry) + expenses
                     totalBalance += added
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     showCashDialog = false
                 }
             )
@@ -481,14 +280,13 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                             current
                         }
                     }
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     editingLog = null
                 },
                 onDeleteEntry = {
                     totalBalance += if (target.isIncome) -target.amount else target.amount
                     expenses = expenses.filterNot { it.id == target.id }
-                    deletedHardwiredItems = deletedHardwiredItems + target
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     editingLog = null
                 }
             )
@@ -500,19 +298,13 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 dailyDeduction = dailyDeduction,
                 selectedDateKey = selectedDateKey,
                 expenses = expenses,
-                deletedHardwiredItems = deletedHardwiredItems,
-                onClearDeletedHardwired = {
-                    deletedHardwiredItems = emptyList()
-                    prefs.edit().remove(KEY_DELETED_HARDWIRED_ITEMS_JSON).apply()
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
-                },
                 onToggleDarkMode = { enabled ->
                     isDarkMode = enabled
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                 },
                 onSaveDailyDeduction = { newDaily ->
                     dailyDeduction = newDaily
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                 },
                 onSelectDateKey = { selectedDateKey = it },
                 onOpenTutorial = {
@@ -535,9 +327,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     context.startActivity(Intent.createChooser(intent, "Share Logs"))
                 },
                 onCheckUpdate = { onResult ->
-                    scope.launch {
-                        onResult(fetchLatestReleaseStatus())
-                    }
+                    scope.launch { onResult(fetchLatestReleaseStatus()) }
                 },
                 onResetAll = {
                     totalBalance = 0.0
@@ -548,10 +338,8 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     prefs.edit()
                         .remove(KEY_LAST_DEDUCT_DAY)
                         .remove(KEY_CUSTOM_RULES_JSON)
-                        .remove(KEY_DELETED_HARDWIRED_ITEMS_JSON)
                         .apply()
-                    deletedHardwiredItems = emptyList()
-                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     showSettingsDialog = false
                 },
                 onDismiss = { showSettingsDialog = false }
