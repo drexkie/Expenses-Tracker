@@ -1,0 +1,258 @@
+package com.andrex.expensetracker
+
+import android.app.DatePickerDialog
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.Locale
+
+@Composable
+internal fun SettingsDialog(
+    isDarkMode: Boolean,
+    dailyDeduction: Double,
+    selectedDateKey: String?,
+    expenses: List<ExpenseLog>,
+    onToggleDarkMode: (Boolean) -> Unit,
+    onSaveDailyDeduction: (Double) -> Unit,
+    onSelectDateKey: (String?) -> Unit,
+    onOpenTutorial: () -> Unit,
+    onShowWhatsNew: () -> Unit,
+    onBackupJson: () -> Unit,
+    onRestoreJson: () -> Unit,
+    onExportCsv: () -> Unit,
+    onShareLogs: () -> Unit,
+    onCheckUpdate: ((UpdateResult) -> Unit) -> Unit,
+    onResetAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var dailyInput by remember {
+        mutableStateOf(if (dailyDeduction == 0.0) "" else String.format(Locale.US, "%.2f", dailyDeduction))
+    }
+    var updateStatus by remember { mutableStateOf("") }
+    var availableUpdate by remember { mutableStateOf<UpdateResult.Available?>(null) }
+    var isChecking by remember { mutableStateOf(false) }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    var deleteConfirm by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        title = { Text("Settings & App Info") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (isDarkMode) "Theme: Dark Mode" else "Theme: Light Mode")
+                    Switch(checked = isDarkMode, onCheckedChange = onToggleDarkMode)
+                }
+
+                Text("Daily Auto-Deduction (₱)")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = dailyInput,
+                        onValueChange = { raw ->
+                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                dailyInput = raw
+                            }
+                        },
+                        label = { Text("0.00 = Off") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { onSaveDailyDeduction(dailyInput.toDoubleOrNull() ?: 0.0) }) {
+                        Text("Save")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val cal = Calendar.getInstance()
+                        DatePickerDialog(
+                            context,
+                            { _, y, m, d ->
+                                onSelectDateKey(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+                                onDismiss()
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(selectedDateKey?.let { "Filter Date: ${formatDisplayDateKey(it)}" } ?: "Filter Logs by Exact Date")
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onOpenTutorial, modifier = Modifier.weight(1f)) {
+                        Text("Tutorial")
+                    }
+                    OutlinedButton(onClick = onShowWhatsNew, modifier = Modifier.weight(1f)) {
+                        Text("What's New")
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Backup & Export (${expenses.size} logs)", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onBackupJson, modifier = Modifier.weight(1f)) {
+                        Text("Backup JSON")
+                    }
+                    OutlinedButton(onClick = onRestoreJson, modifier = Modifier.weight(1f)) {
+                        Text("Restore JSON")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onExportCsv, modifier = Modifier.weight(1f)) {
+                        Text("Export CSV")
+                    }
+                    OutlinedButton(onClick = onShareLogs, modifier = Modifier.weight(1f)) {
+                        Text("Share Text")
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Installed Version: $APP_VERSION")
+                OutlinedButton(
+                    enabled = !isChecking && !isDownloading,
+                    onClick = {
+                        isChecking = true
+                        updateStatus = "Checking for updates..."
+                        availableUpdate = null
+                        onCheckUpdate { result ->
+                            isChecking = false
+                            when (result) {
+                                is UpdateResult.UpToDate -> updateStatus = "Up to date ($VERSION_TAG)"
+                                is UpdateResult.Error -> updateStatus = result.message
+                                is UpdateResult.Available -> {
+                                    updateStatus = "New version ${result.tag} ready!"
+                                    availableUpdate = result
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isChecking) "Checking..." else "Check for Updates")
+                }
+
+                if (updateStatus.isNotEmpty()) {
+                    Text(updateStatus, style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (isDownloading) {
+                    val pct = downloadProgress
+                    if (pct != null) {
+                        LinearProgressIndicator(
+                            progress = { pct },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Downloading update... ${(pct * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Downloading update...",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                availableUpdate?.let { update ->
+                    Button(
+                        enabled = !isDownloading,
+                        onClick = {
+                            if (!UpdateManager.canInstallPackages(context)) {
+                                updateStatus = "Please allow 'Install unknown apps' for Expense Tracker, then tap Download & Install again."
+                                UpdateManager.openInstallPermissionSettings(context)
+                                return@Button
+                            }
+                            isDownloading = true
+                            downloadProgress = 0f
+                            updateStatus = "Downloading ${update.tag}..."
+                            scope.launch {
+                                val res = UpdateManager.downloadAndInstallApk(
+                                    context = context,
+                                    apkUrl = update.releaseUrl,
+                                    onProgress = { p ->
+                                        downloadProgress = if (p < 0f) null else p
+                                    }
+                                )
+                                isDownloading = false
+                                res.onSuccess {
+                                    updateStatus = "Opening installer for ${update.tag}..."
+                                }.onFailure { err ->
+                                    updateStatus = err.message ?: "Download failed."
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isDownloading) "Downloading..." else "Download & Install ${update.tag}")
+                    }
+                    TextButton(
+                        enabled = !isDownloading,
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Download in Browser Instead")
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Reset All Data (type DELETE to unlock)", color = RedExpense)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = deleteConfirm,
+                        onValueChange = { deleteConfirm = it },
+                        label = { Text("Type DELETE") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = deleteConfirm == "DELETE" && !isDownloading,
+                        onClick = onResetAll
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
