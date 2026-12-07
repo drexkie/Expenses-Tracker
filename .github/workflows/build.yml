@@ -164,6 +164,7 @@ jobs:
 
       - name: Build Signed Release APK
         env:
+          SIGNING_STORE_FILE: app/release.jks
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -177,11 +178,13 @@ jobs:
 
       - name: Rename APK to Expense-Tracker.apk
         run: |
-          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
           APK_DST="app/build/outputs/apk/release/Expense-Tracker.apk"
-          if [ "$APK_SRC" != "$APK_DST" ]; then
-            cp "$APK_SRC" "$APK_DST"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Error: Signed APK not found at $APK_SRC. Refusing to publish unsigned build."
+            exit 1
           fi
+          cp "$APK_SRC" "$APK_DST"
           ls -lh "$APK_DST"
 
       - name: Create & Push Git Tag
