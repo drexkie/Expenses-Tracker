@@ -11,6 +11,12 @@
 -keep class com.andrex.expensetracker.ReleaseInfo { *; }
 -keep class com.andrex.expensetracker.DailyReviewWorker { *; }
 
+# Keep Room database, entities & DAO
+-keep class com.andrex.expensetracker.ExpenseEntity { *; }
+-keep class com.andrex.expensetracker.ExpenseDao { *; }
+-keep class com.andrex.expensetracker.ExpenseDatabase { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+
 # Gson TypeToken subclasses
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
