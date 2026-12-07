@@ -1,10 +1,9 @@
-name: Build Signed Release APK
+name: Build & Release Android APK
 
 on:
   push:
     branches:
       - main
-      - master
   workflow_dispatch:
 
 permissions:
@@ -17,56 +16,191 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: "17"
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Generate Temporary Keystore
-        run: |
-          keytool -genkeypair -v \
-            -keystore temp-release.jks \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -alias my-key \
-            -storepass password123 \
-            -keypass password123 \
-            -dname "CN=Andrex, OU=Dev, O=ExpenseTracker, L=Kidapawan, S=Cotabato, C=PH"
-          base64 -w 0 temp-release.jks
-          echo ""
 
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            mkdir -p app
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Error: KEYSTORE_BASE64 secret is empty or missing."
+            exit 1
           fi
+          mkdir -p app
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/release.jks
+          ls -lh app/release.jks
+          echo "Decoded persistent release keystore to app/release.jks"
+
+      - name: Build crisp full-bleed launcher icons
+        run: |
+          python3 -m pip install --break-system-packages --quiet pillow
+          python3 - <<'EOF'
+          import glob, os, re
+          from PIL import Image
+
+          res_root = "app/src/main/res"
+          candidates = (
+              sorted(glob.glob(f"{res_root}/**/ic_launcher_foreground.png", recursive=True))
+              + sorted(glob.glob(f"{res_root}/**/ic_launcher*.png", recursive=True))
+          )
+
+          if not candidates:
+              print("No launcher PNG found; skipping icon generation.")
+              raise SystemExit(0)
+
+          src_path = candidates[0]
+          img = Image.open(src_path).convert("RGBA")
+          w, h = img.size
+          px_data = img.load()
+
+          min_x, min_y, max_x, max_y = w, h, 0, 0
+          for y in range(h):
+              for x in range(w):
+                  r, g, b, a = px_data[x, y]
+                  if a > 30 and not (r > 235 and g > 235 and b > 235):
+                      if x < min_x: min_x = x
+                      if y < min_y: min_y = y
+                      if x > max_x: max_x = x
+                      if y > max_y: max_y = y
+
+          if max_x > min_x and max_y > min_y:
+              crop_box = (
+                  min(w - 1, min_x + 2),
+                  min(h - 1, min_y + 2),
+                  max(min_x + 3, max_x - 1),
+                  max(min_y + 3, max_y - 1),
+              )
+              img = img.crop(crop_box)
+
+          teal_rgba = img.getpixel((0, 0))
+          bg_rgb = (teal_rgba[0], teal_rgba[1], teal_rgba[2])
+
+          master = img.resize((512, 512), Image.Resampling.LANCZOS)
+
+          for xml_path in glob.glob(f"{res_root}/**/ic_launcher*.xml", recursive=True):
+              os.remove(xml_path)
+
+          sizes = {
+              "mipmap-mdpi": 128,
+              "mipmap-hdpi": 192,
+              "mipmap-xhdpi": 256,
+              "mipmap-xxhdpi": 432,
+              "mipmap-xxxhdpi": 512,
+          }
+
+          for folder, px in sizes.items():
+              out_dir = os.path.join(res_root, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = master.resize((px, px), Image.Resampling.LANCZOS)
+              solid_bg = Image.new("RGB", (px, px), bg_rgb)
+              solid_bg.paste(resized, mask=resized.split()[3])
+              for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                  solid_bg.save(os.path.join(out_dir, name), format="PNG", optimize=True)
+
+          manifest_path = "app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  manifest = f.read()
+              if 'android:icon=' in manifest:
+                  manifest = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', manifest)
+              else:
+                  manifest = manifest.replace('<application', '<application android:icon="@mipmap/ic_launcher"', 1)
+
+              if 'android:roundIcon=' in manifest:
+                  manifest = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', manifest)
+              else:
+                  manifest = manifest.replace('<application', '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
+
+              manifest = re.sub(r'android:theme="[^"]*"', 'android:theme="@style/Theme.ExpenseTracker"', manifest)
+
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(manifest)
+
+          print("Cropped white frame and generated full-bleed teal mipmaps from:", src_path, "bg:", bg_rgb)
+          EOF
+
+      - name: Auto-Increment Version & Tag
+        id: version
+        run: |
+          git fetch --tags --force
+
+          LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v1.0.1"
+          fi
+
+          CLEAN_VER=${LATEST_TAG#v}
+          MAJOR=$(echo "$CLEAN_VER" | cut -d. -f1)
+          MINOR=$(echo "$CLEAN_VER" | cut -d. -f2)
+          PATCH=$(echo "$CLEAN_VER" | cut -d. -f3)
+
+          while true; do
+            PATCH=$((PATCH + 1))
+            NEW_VER="${MAJOR}.${MINOR}.${PATCH}"
+            NEW_TAG="v${NEW_VER}"
+            if ! git rev-parse -q --verify "refs/tags/${NEW_TAG}" >/dev/null && ! git ls-remote --tags origin "refs/tags/${NEW_TAG}" | grep -q .; then
+              break
+            fi
+          done
+
+          BUILD_NUM=${{ github.run_number }}
+
+          sed -i "s/versionCode = .*/versionCode = ${BUILD_NUM}/" app/build.gradle.kts
+          sed -i "s/versionName = \".*\"/versionName = \"${NEW_VER}\"/" app/build.gradle.kts
+
+          echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "Prepared ${NEW_TAG} (versionCode ${BUILD_NUM})"
 
       - name: Build Signed Release APK
         env:
-          SIGNING_STORE_FILE: app/release.jks
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.11.1 --distribution-type bin
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleRelease
+          else
+            gradle assembleRelease --no-daemon
           fi
-          chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
 
-      - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Rename APK to Expense-Tracker.apk
+        run: |
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_DST="app/build/outputs/apk/release/Expense-Tracker.apk"
+          if [ "$APK_SRC" != "$APK_DST" ]; then
+            cp "$APK_SRC" "$APK_DST"
+          fi
+          ls -lh "$APK_DST"
+
+      - name: Create & Push Git Tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "${{ steps.version.outputs.tag }}"
+          git push -f origin "refs/tags/${{ steps.version.outputs.tag }}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: expenses-tracker-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Expense Tracker ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
+          body: |
+            Automated signed release build for **${{ steps.version.outputs.tag }}** (Build #${{ github.run_number }}).
+            • Interactive Tutorial: Step-by-step walkthrough on every update (also available in Settings).
+            • What's New? Popup: Shows update highlights when launching a new version.
+            • Filter Logs by Date: Pick any date in Settings to inspect items from that exact day.
+            • GitHub Release Redirect: Updater opens the release directly in GitHub.
+          files: app/build/outputs/apk/release/Expense-Tracker.apk
           
