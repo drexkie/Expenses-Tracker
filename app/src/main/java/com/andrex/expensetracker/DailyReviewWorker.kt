@@ -31,7 +31,14 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
         }
 
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val expenses = loadExpenses(prefs)
+        val expenses = if (prefs.getBoolean(KEY_MIGRATED_ROOM, false)) {
+            ExpenseDatabase.getInstance(applicationContext)
+                .expenseDao()
+                .getAllBlocking()
+                .map { it.toExpenseLog() }
+        } else {
+            loadExpenses(prefs)
+        }
         val balance = readSafeDouble(prefs, KEY_BALANCE, 0.0)
         val todayKey = toDateKey(System.currentTimeMillis())
 
