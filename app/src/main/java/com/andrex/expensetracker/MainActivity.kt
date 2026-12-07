@@ -47,6 +47,7 @@ private const val KEY_DARK_MODE = "dark_mode"
 private const val KEY_EXPENSES_JSON = "expenses_json"
 private const val KEY_CUSTOM_RULES_JSON = "custom_category_rules_json"
 private val APP_VERSION = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+private val VERSION_TAG = "v${BuildConfig.VERSION_NAME}"
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
 
 private val CATEGORIES = listOf("Food", "Fare", "Bills", "Shopping", "Load", "Others")
@@ -56,7 +57,8 @@ data class ExpenseLog(
     val title: String,
     val amount: Double,
     val category: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val isIncome: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
@@ -100,7 +102,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
 
     val colorScheme = if (isDarkMode) darkColorScheme() else lightColorScheme()
     val filteredExpenses = remember(expenses, selectedFilter) {
-        if (selectedFilter == "All") expenses else expenses.filter { it.category == selectedFilter }
+        if (selectedFilter == "All") expenses else expenses.filter { !it.isIncome && it.category == selectedFilter }
     }
 
     val periodTotals = remember(expenses) {
@@ -130,9 +132,9 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
-        val todaySpent = expenses.filter { it.timestamp >= startOfDay }.sumOf { it.amount }
-        val weekSpent = expenses.filter { it.timestamp >= startOfWeek }.sumOf { it.amount }
-        val monthSpent = expenses.filter { it.timestamp >= startOfMonth }.sumOf { it.amount }
+        val todaySpent = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
+        val weekSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
+        val monthSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
 
         Triple(todaySpent, weekSpent, monthSpent)
     }
@@ -148,7 +150,8 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             title = title,
             amount = amount,
             category = category,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            isIncome = false
         )
         customRules = updatedRules
         expenses = listOf(entry) + expenses
@@ -298,7 +301,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
 
 
-             pendingExpense?.let { (title, amount) ->
+                pendingExpense?.let { (title, amount) ->
             CategoryPickerDialog(
                 title = title,
                 amount = amount,
@@ -313,7 +316,16 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         if (showCashDialog) {
             AddCashDialog(
                 onDismiss = { showCashDialog = false },
-                onAddCash = { added ->
+                onAddCash = { label, added ->
+                    val cashEntry = ExpenseLog(
+                        id = System.nanoTime(),
+                        title = label,
+                        amount = added,
+                        category = "Cash In",
+                        timestamp = System.currentTimeMillis(),
+                        isIncome = true
+                    )
+                    expenses = listOf(cashEntry) + expenses
                     totalBalance += added
                     persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     showCashDialog = false
@@ -326,11 +338,19 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 entry = target,
                 onDismiss = { editingLog = null },
                 onSaveEdit = { newTitle, newAmount, newCategory ->
-                    val diff = target.amount - newAmount
+                    val diff = if (target.isIncome) {
+                        newAmount - target.amount
+                    } else {
+                        target.amount - newAmount
+                    }
                     totalBalance += diff
                     expenses = expenses.map { current ->
                         if (current.id == target.id) {
-                            current.copy(title = newTitle, amount = newAmount, category = newCategory)
+                            current.copy(
+                                title = newTitle,
+                                amount = newAmount,
+                                category = if (target.isIncome) "Cash In" else newCategory
+                            )
                         } else {
                             current
                         }
@@ -339,7 +359,8 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     editingLog = null
                 },
                 onDeleteEntry = {
-                    totalBalance += target.amount
+                    // Only removes the log and adjusts balance; customRules stay saved.
+                    totalBalance += if (target.isIncome) -target.amount else target.amount
                     expenses = expenses.filterNot { it.id == target.id }
                     persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     editingLog = null
@@ -362,7 +383,8 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 },
                 onExportLogs = {
                     val summary = expenses.joinToString("\n") {
-                        "${formatDate(it.timestamp)} | [${it.category}] ${it.title}: -₱${String.format(Locale.US, "%.2f", it.amount)}"
+                        val sign = if (it.isIncome) "+₱" else "-₱"
+                        "${formatDate(it.timestamp)} | [${it.category}] ${it.title}: $sign${String.format(Locale.US, "%.2f", it.amount)}"
                     }.ifEmpty { "No expense logs." }
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -453,6 +475,9 @@ private fun ExpenseRowCard(
     entry: ExpenseLog,
     onEdit: () -> Unit
 ) {
+    val amountColor = if (entry.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
+    val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -468,9 +493,9 @@ private fun ExpenseRowCard(
                 )
             }
             Text(
-                text = String.format(Locale.US, "-₱%,.2f", entry.amount),
+                text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFEF4444),
+                color = amountColor,
                 modifier = Modifier.padding(end = 8.dp)
             )
             IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
@@ -497,7 +522,7 @@ private fun EditExpenseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Expense") },
+        title = { Text(if (entry.isIncome) "Edit Cash Entry" else "Edit Expense") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -506,7 +531,7 @@ private fun EditExpenseDialog(
                 OutlinedTextField(
                     value = titleInput,
                     onValueChange = { titleInput = it },
-                    label = { Text("Item") },
+                    label = { Text(if (entry.isIncome) "Source / Note" else "Item") },
                     singleLine = true
                 )
                 OutlinedTextField(
@@ -520,17 +545,19 @@ private fun EditExpenseDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
-                Text("Category", style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CATEGORIES.forEach { cat ->
-                        FilterChip(
-                            selected = categoryInput == cat,
-                            onClick = { categoryInput = cat },
-                            label = { Text(cat) }
-                        )
+                if (!entry.isIncome) {
+                    Text("Category", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CATEGORIES.forEach { cat ->
+                            FilterChip(
+                                selected = categoryInput == cat,
+                                onClick = { categoryInput = cat },
+                                label = { Text(cat) }
+                            )
+                        }
                     }
                 }
                 if (!confirmDelete) {
@@ -546,7 +573,8 @@ private fun EditExpenseDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Confirm Delete & Refund ₱${String.format(Locale.US, "%.2f", entry.amount)}")
+                        val actionLabel = if (entry.isIncome) "Deduct" else "Refund"
+                        Text("Confirm Delete & $actionLabel ₱${String.format(Locale.US, "%.2f", entry.amount)}")
                     }
                 }
             }
@@ -571,30 +599,41 @@ private fun EditExpenseDialog(
 @Composable
 private fun AddCashDialog(
     onDismiss: () -> Unit,
-    onAddCash: (Double) -> Unit
+    onAddCash: (String, Double) -> Unit
 ) {
+    var labelInput by remember { mutableStateOf("") }
     var cashInput by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Cash (₱)") },
         text = {
-            OutlinedTextField(
-                value = cashInput,
-                onValueChange = { raw ->
-                    if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                        cashInput = raw
-                    }
-                },
-                label = { Text("Amount") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = labelInput,
+                    onValueChange = { labelInput = it },
+                    label = { Text("Source / Note (e.g. Salary)") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = cashInput,
+                    onValueChange = { raw ->
+                        if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            cashInput = raw
+                        }
+                    },
+                    label = { Text("Amount") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+            }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     val amt = cashInput.toDoubleOrNull() ?: 0.0
-                    if (amt > 0.0) onAddCash(amt)
+                    val label = labelInput.trim().ifEmpty { "Cash Added" }
+                    if (amt > 0.0) onAddCash(label, amt)
                 }
             ) { Text("Add") }
         },
@@ -728,6 +767,7 @@ private fun SettingsDialog(
     )
 }
 
+
 private fun detectCategory(title: String, customRules: Map<String, String>): String? {
     val clean = title.trim().lowercase(Locale.US)
     customRules[clean]?.let { return it }
@@ -764,8 +804,8 @@ private suspend fun fetchLatestReleaseStatus(): String = withContext(Dispatchers
         val json = JSONObject(body)
         val tag = json.optString("tag_name", "")
         val htmlUrl = json.optString("html_url", "https://github.com/drexkie/Expenses-Tracker/releases")
-        if (tag.isEmpty() || tag == APP_VERSION) {
-            return@withContext "Up to date ($APP_VERSION)"
+        if (tag.isEmpty() || tag == VERSION_TAG) {
+            return@withContext "Up to date ($VERSION_TAG)"
         }
         val assets = json.optJSONArray("assets") ?: JSONArray()
         for (i in 0 until assets.length()) {
@@ -813,7 +853,8 @@ private fun applyDailyDeductionIfNeeded(
                 title = "Daily Auto-Deduction",
                 amount = daily,
                 category = "Bills",
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                isIncome = false
             )
         ) + list
     }
@@ -838,7 +879,8 @@ private fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
                         title = obj.optString("title", ""),
                         amount = obj.optDouble("amount", 0.0),
                         category = obj.optString("category", "Others"),
-                        timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        isIncome = obj.optBoolean("isIncome", false)
                     )
                 )
             }
@@ -885,6 +927,7 @@ private fun persistState(
                 put("amount", item.amount)
                 put("category", item.category)
                 put("timestamp", item.timestamp)
+                put("isIncome", item.isIncome)
             }
         )
     }
