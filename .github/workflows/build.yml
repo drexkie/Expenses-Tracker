@@ -67,7 +67,8 @@ jobs:
           canvas.paste(img, ((side - w) // 2, (side - h) // 2), img)
           master = canvas.resize((512, 512), Image.Resampling.LANCZOS)
 
-          for xml_path in glob.glob(f"{res_root}/mipmap-anydpi-v26/ic_launcher*.xml"):
+          # Remove any adaptive/inset ic_launcher XMLs across res/ so mipmap PNGs win
+          for xml_path in glob.glob(f"{res_root}/**/ic_launcher*.xml", recursive=True):
               os.remove(xml_path)
 
           sizes = {
