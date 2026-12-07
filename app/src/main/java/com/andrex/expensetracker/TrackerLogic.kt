@@ -9,8 +9,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Date
@@ -40,6 +43,13 @@ data class ExpenseLog(
     val category: String,
     val timestamp: Long,
     val isIncome: Boolean = false
+)
+
+internal data class BackupPayload(
+    val balance: Double,
+    val dailyDeduction: Double,
+    val expenses: List<ExpenseLog>,
+    val customRules: Map<String, String>
 )
 
 internal sealed class UpdateResult {
@@ -81,10 +91,10 @@ internal fun isNewerVersion(latest: String, current: String): Boolean {
 }
 
 internal fun defaultWhatsNewNotes(): String = """
-    • Fixed Item Deletion: Deleted items can now be re-added anytime without lockouts.
-    • Accurate Period Colors: Weekly and monthly spending totals now highlight in red.
-    • 10:00 PM Daily Review: Synced daily summary notifications with your live balance.
-    • Filter Logs by Date: Pick any date in Settings to inspect items from that day.
+    • Backup & Restore: Save or restore your data via JSON, or export CSV for Excel/Sheets.
+    • Spending Summary Charts: Tap the chart icon at the top for Donut & Bar category breakdowns.
+    • Live Search & Month Picker: Quickly search logs or browse any month.
+    • In-App Updater: Download and install new versions directly from Settings.
 """.trimIndent()
 
 internal suspend fun fetchCurrentReleaseNotes(versionTag: String): String? = withContext(Dispatchers.IO) {
@@ -196,25 +206,51 @@ internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
         "[]"
     }
     return try {
-        val arr = JSONArray(raw)
-        buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                add(
-                    ExpenseLog(
-                        id = obj.optLong("id", System.nanoTime() + i),
-                        title = obj.optString("title", ""),
-                        amount = obj.optDouble("amount", 0.0),
-                        category = obj.optString("category", "Others"),
-                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                        isIncome = obj.optBoolean("isIncome", false)
-                    )
-                )
-            }
-        }
+        parseExpenseArray(JSONArray(raw))
     } catch (_: Exception) {
         emptyList()
     }
+}
+
+private fun parseExpenseArray(arr: JSONArray): List<ExpenseLog> {
+    val usedIds = HashSet<Long>(arr.length())
+    val fallbackBase = System.nanoTime()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            var id = obj.optLong("id", fallbackBase + i)
+            while (!usedIds.add(id)) {
+                id += 1L
+            }
+            add(
+                ExpenseLog(
+                    id = id,
+                    title = obj.optString("title", ""),
+                    amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                    category = obj.optString("category", "Others").ifBlank { "Others" },
+                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                    isIncome = obj.optBoolean("isIncome", false)
+                )
+            )
+        }
+    }
+}
+
+private fun encodeExpenseArray(expenses: List<ExpenseLog>): JSONArray {
+    val arr = JSONArray()
+    expenses.forEach { item ->
+        arr.put(
+            JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("amount", item.amount)
+                put("category", item.category)
+                put("timestamp", item.timestamp)
+                put("isIncome", item.isIncome)
+            }
+        )
+    }
+    return arr
 }
 
 internal fun loadCustomRules(prefs: SharedPreferences): Map<String, String> {
@@ -248,27 +284,91 @@ internal fun persistState(
     val rulesObj = JSONObject()
     customRules.forEach { (k, v) -> rulesObj.put(k, v) }
 
-    val arr = JSONArray()
-    expenses.forEach { item ->
-        arr.put(
-            JSONObject().apply {
-                put("id", item.id)
-                put("title", item.title)
-                put("amount", item.amount)
-                put("category", item.category)
-                put("timestamp", item.timestamp)
-                put("isIncome", item.isIncome)
-            }
-        )
-    }
-
     prefs.edit()
         .putLong(KEY_BALANCE, balance.toBits())
         .putLong(KEY_DAILY_DEDUCTION, dailyDeduction.toBits())
         .putBoolean(KEY_DARK_MODE, darkMode)
-        .putString(KEY_EXPENSES_JSON, arr.toString())
+        .putString(KEY_EXPENSES_JSON, encodeExpenseArray(expenses).toString())
         .putString(KEY_CUSTOM_RULES_JSON, rulesObj.toString())
         .apply()
+}
+
+internal fun exportBackupJson(
+    balance: Double,
+    dailyDeduction: Double,
+    expenses: List<ExpenseLog>,
+    customRules: Map<String, String>
+): String {
+    val rulesObj = JSONObject()
+    customRules.forEach { (k, v) -> rulesObj.put(k, v) }
+    val root = JSONObject().apply {
+        put("formatVersion", 1)
+        put("appVersion", VERSION_TAG)
+        put("exportedAt", System.currentTimeMillis())
+        put("balance", balance)
+        put("dailyDeduction", dailyDeduction)
+        put("expenses", encodeExpenseArray(expenses))
+        put("customRules", rulesObj)
+    }
+    return root.toString(2)
+}
+
+internal fun parseBackupJson(raw: String): Result<BackupPayload> {
+    return try {
+        val root = JSONObject(raw.trim())
+        if (!root.has("expenses")) {
+            return Result.failure(IllegalArgumentException("Invalid backup file: missing 'expenses' list."))
+        }
+        val expensesArr = root.getJSONArray("expenses")
+        val expenses = parseExpenseArray(expensesArr).sortedByDescending { it.timestamp }
+        val balance = root.optDouble("balance", 0.0).takeIf { it.isFinite() } ?: 0.0
+        val dailyDeduction = root.optDouble("dailyDeduction", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val rulesObj = root.optJSONObject("customRules")
+        val rules = buildMap {
+            if (rulesObj != null) {
+                val keys = rulesObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    put(k, rulesObj.optString(k, "Others"))
+                }
+            }
+        }
+        Result.success(
+            BackupPayload(
+                balance = balance,
+                dailyDeduction = dailyDeduction,
+                expenses = expenses,
+                customRules = rules
+            )
+        )
+    } catch (e: Exception) {
+        Result.failure(IllegalArgumentException("Could not read backup file: ${e.message ?: "invalid JSON"}"))
+    }
+}
+
+internal fun exportExpensesCsv(expenses: List<ExpenseLog>): String {
+    val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    return buildString {
+        appendLine("Date,Type,Category,Title,Amount")
+        expenses.forEach { item ->
+            val dateStr = formatter.format(Date(item.timestamp))
+            val typeStr = if (item.isIncome) "Income" else "Expense"
+            val signedAmount = if (item.isIncome) item.amount else -item.amount
+            append(csvEscape(dateStr)).append(',')
+            append(typeStr).append(',')
+            append(csvEscape(item.category)).append(',')
+            append(csvEscape(item.title)).append(',')
+            appendLine(String.format(Locale.US, "%.2f", signedAmount))
+        }
+    }
+}
+
+private fun csvEscape(value: String): String {
+    return if (value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')) {
+        "\"${value.replace("\"", "\"\"")}\""
+    } else {
+        value
+    }
 }
 
 internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Double, Double> {
@@ -292,8 +392,40 @@ internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Dou
     return Triple(todaySpent, weekSpent, monthSpent)
 }
 
+internal fun computeCategoryTotals(expenses: List<ExpenseLog>): List<Pair<String, Double>> {
+    val sums = LinkedHashMap<String, Double>()
+    expenses.forEach { entry ->
+        if (!entry.isIncome && entry.amount > 0.0) {
+            val cat = entry.category.ifBlank { "Others" }
+            sums[cat] = (sums[cat] ?: 0.0) + entry.amount
+        }
+    }
+    return sums.entries
+        .map { it.key to it.value }
+        .sortedByDescending { it.second }
+}
+
 internal fun toDateKey(millis: Long): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+
+internal fun toMonthKey(millis: Long): String {
+    val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+    return YearMonth.from(date).toString()
+}
+
+internal fun availableMonthKeys(expenses: List<ExpenseLog>): List<String> {
+    return expenses
+        .map { toMonthKey(it.timestamp) }
+        .distinct()
+        .sortedDescending()
+}
+
+internal fun formatDisplayMonthKey(monthKey: String): String = try {
+    val ym = YearMonth.parse(monthKey)
+    ym.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault()))
+} catch (_: Exception) {
+    monthKey
+}
 
 internal fun formatDisplayDateKey(dateKey: String): String = try {
     val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateKey)
