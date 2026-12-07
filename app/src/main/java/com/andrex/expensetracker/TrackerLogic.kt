@@ -8,8 +8,35 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+internal const val PREFS_NAME = "expense_tracker_prefs"
+internal const val KEY_BALANCE = "total_balance"
+internal const val KEY_DAILY_DEDUCTION = "daily_deduction"
+internal const val KEY_DARK_MODE = "dark_mode"
+internal const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
+internal const val KEY_CUSTOM_RULES_JSON = "custom_category_rules_json"
+internal const val KEY_EXPENSES_JSON = "expenses_json"
+internal const val KEY_LAST_SEEN_WHATS_NEW_VER = "last_seen_whats_new_ver"
+internal const val KEY_LAST_SEEN_TUTORIAL_VER = "last_seen_tutorial_ver"
+
+internal val VERSION_TAG = "v${BuildConfig.VERSION_NAME}"
+internal val APP_VERSION = "$VERSION_TAG (Build ${BuildConfig.VERSION_CODE})"
+internal const val REPO_RELEASES_URL = "https://github.com/drexkie/Expenses-Tracker/releases/latest"
+internal const val LATEST_RELEASE_API = "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
+
+internal val CATEGORIES = listOf("Food", "Fare", "Bills", "Shopping", "Load", "Others")
+
+data class ExpenseLog(
+    val id: Long,
+    val title: String,
+    val amount: Double,
+    val category: String,
+    val timestamp: Long,
+    val isIncome: Boolean = false
+)
 
 internal sealed class UpdateResult {
     data object UpToDate : UpdateResult()
@@ -36,9 +63,10 @@ internal fun detectCategory(title: String, customRules: Map<String, String>): St
 }
 
 internal fun defaultWhatsNewNotes(): String = """
-    • Hardwired Delete Lock: Deleted items stay locked in system preferences so they cannot accidentally reappear.
+    • Fixed Item Deletion: Deleted items can now be re-added anytime without lockouts.
+    • Accurate Period Colors: Weekly and monthly spending totals now highlight in red.
+    • 10:00 PM Daily Review: Synced daily summary notifications with your live balance.
     • Filter Logs by Date: Pick any date in Settings to inspect items from that day.
-    • Interactive Walkthrough: Step-by-step guide on updates and in Settings.
 """.trimIndent()
 
 internal suspend fun fetchCurrentReleaseNotes(versionTag: String): String? = withContext(Dispatchers.IO) {
@@ -98,11 +126,11 @@ internal fun applyDailyDeductionIfNeeded(
     prefs: SharedPreferences,
     currentList: List<ExpenseLog>
 ): Pair<Double, List<ExpenseLog>> {
-    var bal = readSafeDouble(prefs, "total_balance", 0.0)
-    val daily = readSafeDouble(prefs, "daily_deduction", 0.0)
+    var bal = readSafeDouble(prefs, KEY_BALANCE, 0.0)
+    val daily = readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)
     val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     val lastDay = try {
-        prefs.getString("last_deduct_day", null)
+        prefs.getString(KEY_LAST_DEDUCT_DAY, null)
     } catch (_: ClassCastException) {
         null
     }
@@ -120,19 +148,12 @@ internal fun applyDailyDeductionIfNeeded(
             )
         ) + list
     }
-    prefs.edit().putString("last_deduct_day", todayKey).apply()
+    prefs.edit().putString(KEY_LAST_DEDUCT_DAY, todayKey).apply()
     return bal to list
 }
 
 internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
-    return parseExpenseListJson(prefs.getString("expenses_json", "[]") ?: "[]")
-}
-
-internal fun loadDeletedHardwiredItems(prefs: SharedPreferences): List<ExpenseLog> {
-    return parseExpenseListJson(prefs.getString("deleted_hardwired_items_json", "[]") ?: "[]")
-}
-
-private fun parseExpenseListJson(raw: String): List<ExpenseLog> {
+    val raw = prefs.getString(KEY_EXPENSES_JSON, "[]") ?: "[]"
     return try {
         val arr = JSONArray(raw)
         buildList {
@@ -157,7 +178,7 @@ private fun parseExpenseListJson(raw: String): List<ExpenseLog> {
 
 internal fun loadCustomRules(prefs: SharedPreferences): Map<String, String> {
     val raw = try {
-        prefs.getString("custom_category_rules_json", "{}") ?: "{}"
+        prefs.getString(KEY_CUSTOM_RULES_JSON, "{}") ?: "{}"
     } catch (_: ClassCastException) {
         "{}"
     }
@@ -181,25 +202,13 @@ internal fun persistState(
     dailyDeduction: Double,
     darkMode: Boolean,
     expenses: List<ExpenseLog>,
-    customRules: Map<String, String>,
-    deletedHardwiredItems: List<ExpenseLog> = emptyList()
+    customRules: Map<String, String>
 ) {
     val rulesObj = JSONObject()
     customRules.forEach { (k, v) -> rulesObj.put(k, v) }
 
-    prefs.edit()
-        .putLong("total_balance", balance.toBits())
-        .putLong("daily_deduction", dailyDeduction.toBits())
-        .putBoolean("dark_mode", darkMode)
-        .putString("expenses_json", encodeExpenseListJson(expenses))
-        .putString("custom_category_rules_json", rulesObj.toString())
-        .putString("deleted_hardwired_items_json", encodeExpenseListJson(deletedHardwiredItems))
-        .apply()
-}
-
-private fun encodeExpenseListJson(list: List<ExpenseLog>): String {
     val arr = JSONArray()
-    list.forEach { item ->
+    expenses.forEach { item ->
         arr.put(
             JSONObject().apply {
                 put("id", item.id)
@@ -211,22 +220,58 @@ private fun encodeExpenseListJson(list: List<ExpenseLog>): String {
             }
         )
     }
-    return arr.toString()
+
+    prefs.edit()
+        .putLong(KEY_BALANCE, balance.toBits())
+        .putLong(KEY_DAILY_DEDUCTION, dailyDeduction.toBits())
+        .putBoolean(KEY_DARK_MODE, darkMode)
+        .putString(KEY_EXPENSES_JSON, arr.toString())
+        .putString(KEY_CUSTOM_RULES_JSON, rulesObj.toString())
+        .apply()
 }
 
-internal fun toDateKey(millis: Long): String {
-    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Double, Double> {
+    val now = Calendar.getInstance()
+    val startOfDay = (now.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val startOfWeek = (now.clone() as Calendar).apply {
+        firstDayOfWeek = Calendar.MONDAY
+        set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val startOfMonth = (now.clone() as Calendar).apply {
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val todaySpent = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
+    val weekSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
+    val monthSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
+    return Triple(todaySpent, weekSpent, monthSpent)
 }
 
-internal fun formatDisplayDateKey(dateKey: String): String {
-    return try {
-        val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateKey)
-        if (parsed != null) SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(parsed) else dateKey
-    } catch (_: Exception) {
-        dateKey
-    }
+internal fun toDateKey(millis: Long): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+
+internal fun formatDisplayDateKey(dateKey: String): String = try {
+    val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateKey)
+    if (parsed != null) SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(parsed) else dateKey
+} catch (_: Exception) {
+    dateKey
 }
 
-internal fun formatDate(millis: Long): String {
-    return SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(Date(millis))
-}
+internal fun formatDate(millis: Long): String =
+    SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(Date(millis))
+    
