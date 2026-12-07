@@ -38,7 +38,7 @@ object UpdateManager {
                 val cleanLatest = rawTag.removePrefix("v").trim()
                 val cleanCurrent = currentVersion.removePrefix("v").trim()
 
-                if (cleanLatest.isNotEmpty() && cleanLatest != cleanCurrent) {
+                if (cleanLatest.isNotEmpty() && isNewerVersion(cleanLatest, cleanCurrent)) {
                     val assets = json.optJSONArray("assets")
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
@@ -112,6 +112,7 @@ object UpdateManager {
                     }
                     context.startActivity(installIntent)
                 }
+
                 Result.success(Unit)
             }
         } catch (e: Exception) {
