@@ -28,13 +28,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Signing Keystore
+      - name: Decode Release Keystore
         run: |
-          if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "Error: KEYSTORE_BASE64 secret is missing!"
-            exit 1
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
+            echo "Decoded persistent release keystore from KEYSTORE_BASE64"
+          else
+            echo "WARNING: KEYSTORE_BASE64 secret not set; falling back to repository keystore if present."
           fi
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
 
       - name: Build crisp full-bleed launcher icons
         run: |
@@ -157,20 +158,22 @@ jobs:
           echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
           echo "Prepared ${NEW_TAG} (versionCode ${BUILD_NUM})"
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug
+            ./gradlew assembleRelease
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleRelease --no-daemon
           fi
 
       - name: Rename APK to Expense-Tracker.apk
         run: |
-          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          APK_DST="app/build/outputs/apk/debug/Expense-Tracker.apk"
-          cp "$APK_SRC" "$APK_DST"
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_DST="app/build/outputs/apk/release/Expense-Tracker.apk"
+          if [ "$APK_SRC" != "$APK_DST" ]; then
+            cp "$APK_SRC" "$APK_DST"
+          fi
           ls -lh "$APK_DST"
 
       - name: Create & Push Git Tag
@@ -184,11 +187,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: Expense Tracker ${{ steps.version.outputs.tag }}
+          name: Expense Tracker ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
           body: |
-            Automated build for **${{ steps.version.outputs.tag }}**.
-            - Separated `+ Cash` dialog from `- Deduct Expense`
-            - Auto-categorization (`Food`, `Fare`, `School`, `Bills`, `Wear`, `Misc`) with double-confirmed keyword learning and item editing
-            - Today In / Out / Net summary with percentage ring & log export
-          files: app/build/outputs/apk/debug/Expense-Tracker.apk
+            Automated signed release build for **${{ steps.version.outputs.tag }}** (Build #${{ github.run_number }}).
+            • Interactive Tutorial: Step-by-step walkthrough on every update (also available in Settings).
+            • What's New? Popup: Shows update highlights when launching a new version.
+            • Filter Logs by Date: Pick any date in Settings to inspect items from that exact day.
+            • GitHub Release Redirect: Updater opens the release directly in GitHub.
+          files: app/build/outputs/apk/release/Expense-Tracker.apk
           
