@@ -19,18 +19,15 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("release.jks")
-            storePassword = "password123"
-            keyAlias = "my-key"
-            keyPassword = "password123"
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "ExpenseTrackerStore2026!"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "expense_tracker_key"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: "ExpenseTrackerKey2026!"
             enableV1Signing = true
             enableV2Signing = true
         }
     }
 
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("release")
-        }
         release {
             isMinifyEnabled = false
             isCrunchPngs = false
@@ -61,6 +58,4 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.work:work-runtime-ktx:2.9.0")
-    implementation("com.google.code.gson:gson:2.10.1")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
