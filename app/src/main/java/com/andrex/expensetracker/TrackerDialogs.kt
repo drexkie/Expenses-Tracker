@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
@@ -129,7 +128,7 @@ internal fun EditExpenseDialog(
                         onClick = { confirmDelete = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Delete & Hardwire Lock", color = Color(0xFFEF4444))
+                        Text("Delete Entry", color = Color(0xFFEF4444))
                     }
                 } else {
                     Button(
@@ -138,7 +137,7 @@ internal fun EditExpenseDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val actionLabel = if (entry.isIncome) "Deduct" else "Refund"
-                        Text("Confirm Lock & $actionLabel ₱${String.format(Locale.US, "%.2f", entry.amount)}")
+                        Text("Confirm Delete & $actionLabel ₱${String.format(Locale.US, "%.2f", entry.amount)}")
                     }
                 }
             }
@@ -213,8 +212,6 @@ internal fun SettingsDialog(
     dailyDeduction: Double,
     selectedDateKey: String?,
     expenses: List<ExpenseLog>,
-    deletedHardwiredItems: List<ExpenseLog>,
-    onClearDeletedHardwired: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onSaveDailyDeduction: (Double) -> Unit,
     onSelectDateKey: (String?) -> Unit,
@@ -289,15 +286,6 @@ internal fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(selectedDateKey?.let { "Filter Date: ${formatDisplayDateKey(it)}" } ?: "Filter Logs by Date")
-                }
-
-                if (deletedHardwiredItems.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = onClearDeletedHardwired,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Unlock Hardwired Deleted (${deletedHardwiredItems.size})")
-                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -405,7 +393,7 @@ internal fun TutorialDialog(
     var step by remember { mutableIntStateOf(0) }
     val steps = listOf(
         "1. Add Cash & Expenses" to "Tap '+ Cash' at the top right to add funds, or enter an item name and ₱ amount to log expenses.",
-        "2. Edit & Hardwire Delete" to "Tap the pencil icon on any row to edit details, or delete an item to hardwire-lock it from re-entry.",
+        "2. Edit & Delete Entries" to "Tap the pencil icon on any row to edit details or delete an entry and automatically restore your balance.",
         "3. Filter & Updates ($versionTag)" to "Filter logs by category chips or pick any exact date in Settings."
     )
     AlertDialog(
