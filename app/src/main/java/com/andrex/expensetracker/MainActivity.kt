@@ -23,8 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -49,28 +49,19 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExpenseTrackerApp(prefs: SharedPreferences) {
+private fun ExpenseTrackerApp(
+    prefs: SharedPreferences,
+    vm: ExpenseViewModel = viewModel()
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-
-    var isDarkMode by remember { mutableStateOf(prefs.getBoolean(KEY_DARK_MODE, true)) }
-    var totalBalance by remember { mutableStateOf(readSafeDouble(prefs, KEY_BALANCE, 0.0)) }
-    var dailyDeduction by remember { mutableStateOf(readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)) }
-    var customRules by remember { mutableStateOf(loadCustomRules(prefs)) }
-    var expenses by remember { mutableStateOf(loadExpenses(prefs)) }
+    val ui by vm.uiState.collectAsState()
 
     var showWhatsNewDialog by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_WHATS_NEW_VER, "") != VERSION_TAG) }
     var whatsNewNotes by remember { mutableStateOf(defaultWhatsNewNotes()) }
     var shouldQueueTutorial by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_TUTORIAL_VER, "") != VERSION_TAG) }
     var showTutorialDialog by remember { mutableStateOf(false) }
-
-    var itemTitle by remember { mutableStateOf("") }
-    var itemAmount by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf("All") }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedDateKey by remember { mutableStateOf<String?>(null) }
-    var selectedMonthKey by remember { mutableStateOf<String?>(null) }
 
     var pendingExpense by remember { mutableStateOf<Pair<String, Double>?>(null) }
     var pendingRestore by remember { mutableStateOf<BackupPayload?>(null) }
@@ -80,20 +71,15 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     var editingLog by remember { mutableStateOf<ExpenseLog?>(null) }
 
     val backupActions = rememberBackupActions(
-        balance = totalBalance,
-        dailyDeduction = dailyDeduction,
-        expenses = expenses,
-        customRules = customRules,
+        balance = ui.totalBalance,
+        dailyDeduction = ui.dailyDeduction,
+        expenses = ui.expenses,
+        customRules = ui.customRules,
         onBackupParsed = { pendingRestore = it },
         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
     )
 
     LaunchedEffect(Unit) {
-        val (updatedBalance, updatedList) = applyDailyDeductionIfNeeded(prefs, expenses)
-        totalBalance = updatedBalance
-        expenses = updatedList
-        persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
-
         if (showWhatsNewDialog) {
             fetchCurrentReleaseNotes(VERSION_TAG)?.let { whatsNewNotes = it }
         } else if (shouldQueueTutorial) {
@@ -102,64 +88,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
     }
 
-    val colorScheme = if (isDarkMode) darkColorScheme() else lightColorScheme()
-    val availableMonths = remember(expenses) { availableMonthKeys(expenses) }
-    val periodTotals = remember(expenses) { computePeriodTotals(expenses) }
-
-    val filteredExpenses = remember(expenses, selectedFilter, selectedDateKey, selectedMonthKey, searchQuery) {
-        val q = searchQuery.trim().lowercase(Locale.US)
-        expenses.filter { entry ->
-            val matchesDate = selectedDateKey == null || toDateKey(entry.timestamp) == selectedDateKey
-            val matchesMonth = selectedMonthKey == null || toMonthKey(entry.timestamp) == selectedMonthKey
-            val matchesCategory = selectedFilter == "All" || (!entry.isIncome && entry.category == selectedFilter)
-            val matchesSearch = q.isEmpty() ||
-                entry.title.lowercase(Locale.US).contains(q) ||
-                entry.category.lowercase(Locale.US).contains(q)
-            matchesDate && matchesMonth && matchesCategory && matchesSearch
-        }
-    }
-
-    val activeBannerInfo = remember(expenses, selectedDateKey, selectedMonthKey) {
-        when {
-            selectedDateKey != null -> {
-                val key = selectedDateKey!!
-                val logs = expenses.filter { toDateKey(it.timestamp) == key }
-                val spent = logs.filter { !it.isIncome }.sumOf { it.amount }
-                val added = logs.filter { it.isIncome }.sumOf { it.amount }
-                "Date Filter: ${formatDisplayDateKey(key)}" to (spent to added)
-            }
-            selectedMonthKey != null -> {
-                val key = selectedMonthKey!!
-                val logs = expenses.filter { toMonthKey(it.timestamp) == key }
-                val spent = logs.filter { !it.isIncome }.sumOf { it.amount }
-                val added = logs.filter { it.isIncome }.sumOf { it.amount }
-                "Month Filter: ${formatDisplayMonthKey(key)}" to (spent to added)
-            }
-            else -> null
-        }
-    }
-
-    val emptyMessage = remember(selectedDateKey, selectedMonthKey, searchQuery, selectedFilter) {
-        when {
-            searchQuery.isNotBlank() -> "No logs matching \"${searchQuery.trim()}\"."
-            selectedDateKey != null -> "No logs recorded on ${formatDisplayDateKey(selectedDateKey!!)}."
-            selectedMonthKey != null -> "No logs recorded in ${formatDisplayMonthKey(selectedMonthKey!!)}."
-            selectedFilter != "All" -> "No $selectedFilter expenses found."
-            else -> "No logs yet. Add your first expense above."
-        }
-    }
-
-    fun saveAll() = persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
-
-    fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean) {
-        if (rememberRule) customRules = customRules + (title.lowercase(Locale.US) to category)
-        val entry = ExpenseLog(System.nanoTime(), title, amount, category, System.currentTimeMillis(), false)
-        expenses = listOf(entry) + expenses
-        totalBalance -= amount
-        itemTitle = ""
-        itemAmount = ""
-        saveAll()
-    }
+    val colorScheme = if (ui.isDarkMode) darkColorScheme() else lightColorScheme()
 
     MaterialTheme(colorScheme = colorScheme) {
         Scaffold(
@@ -190,49 +119,43 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BalanceSummaryCard(totalBalance = totalBalance, periodTotals = periodTotals)
+                BalanceSummaryCard(totalBalance = ui.totalBalance, periodTotals = ui.periodTotals)
                 QuickEntryRow(
-                    itemTitle = itemTitle,
-                    itemAmount = itemAmount,
-                    onTitleChange = { itemTitle = it },
-                    onAmountChange = { itemAmount = it },
+                    itemTitle = vm.itemTitle,
+                    itemAmount = vm.itemAmount,
+                    onTitleChange = vm::onTitleChange,
+                    onAmountChange = vm::onAmountChange,
                     onSubmit = {
-                        val parsed = itemAmount.toDoubleOrNull() ?: 0.0
-                        val cleanTitle = itemTitle.trim()
+                        val parsed = vm.itemAmount.toDoubleOrNull() ?: 0.0
+                        val cleanTitle = vm.itemTitle.trim()
                         if (cleanTitle.isNotEmpty() && parsed > 0.0) {
-                            val detected = detectCategory(cleanTitle, customRules)
-                            if (detected != null) commitExpense(cleanTitle, parsed, detected, false)
+                            val detected = detectCategory(cleanTitle, ui.customRules)
+                            if (detected != null) vm.commitExpense(cleanTitle, parsed, detected, false)
                             else pendingExpense = cleanTitle to parsed
                         }
                     }
                 )
                 SearchAndMonthBar(
-                    searchQuery = searchQuery,
-                    onSearchChange = { searchQuery = it },
-                    selectedMonthKey = selectedMonthKey,
-                    availableMonths = availableMonths,
-                    onSelectMonth = { month ->
-                        selectedMonthKey = month
-                        if (month != null) selectedDateKey = null
-                    }
+                    searchQuery = ui.searchQuery,
+                    onSearchChange = vm::onSearchChange,
+                    selectedMonthKey = ui.selectedMonthKey,
+                    availableMonths = ui.availableMonths,
+                    onSelectMonth = vm::onSelectMonthKey
                 )
-                activeBannerInfo?.let { (label, totals) ->
-                    ActiveFilterBanner(label = label, totals = totals) {
-                        selectedDateKey = null
-                        selectedMonthKey = null
-                    }
+                ui.activeBannerInfo?.let { (label, totals) ->
+                    ActiveFilterBanner(label = label, totals = totals, onClear = vm::clearDateAndMonthFilters)
                 }
-                CategoryFilterRow(selectedFilter = selectedFilter, onSelectFilter = { selectedFilter = it })
+                CategoryFilterRow(selectedFilter = ui.selectedFilter, onSelectFilter = vm::onSelectFilter)
                 ExpenseLogsList(
-                    filteredExpenses = filteredExpenses,
-                    emptyMessage = emptyMessage,
+                    filteredExpenses = ui.filteredExpenses,
+                    emptyMessage = ui.emptyMessage,
                     onEditClick = { editingLog = it }
                 )
             }
         }
 
         if (showSummaryDialog) {
-            CategorySummaryDialog(expenses = expenses, initialMonthKey = selectedMonthKey) {
+            CategorySummaryDialog(expenses = ui.expenses, initialMonthKey = ui.selectedMonthKey) {
                 showSummaryDialog = false
             }
         }
@@ -258,7 +181,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 amount = amount,
                 onDismiss = { pendingExpense = null },
                 onSelectCategory = { cat, rememberChoice ->
-                    commitExpense(title, amount, cat, rememberChoice)
+                    vm.commitExpense(title, amount, cat, rememberChoice)
                     pendingExpense = null
                 }
             )
@@ -267,10 +190,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             AddCashDialog(
                 onDismiss = { showCashDialog = false },
                 onAddCash = { label, added ->
-                    val cashEntry = ExpenseLog(System.nanoTime(), label, added, "Cash In", System.currentTimeMillis(), true)
-                    expenses = listOf(cashEntry) + expenses
-                    totalBalance += added
-                    saveAll()
+                    vm.addCash(label, added)
                     showCashDialog = false
                 }
             )
@@ -280,19 +200,11 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                 entry = target,
                 onDismiss = { editingLog = null },
                 onSaveEdit = { newTitle, newAmount, newCategory ->
-                    totalBalance += if (target.isIncome) newAmount - target.amount else target.amount - newAmount
-                    expenses = expenses.map { cur ->
-                        if (cur.id == target.id) {
-                            cur.copy(title = newTitle, amount = newAmount, category = if (target.isIncome) "Cash In" else newCategory)
-                        } else cur
-                    }
-                    saveAll()
+                    vm.editEntry(target, newTitle, newAmount, newCategory)
                     editingLog = null
                 },
                 onDeleteEntry = {
-                    totalBalance += if (target.isIncome) -target.amount else target.amount
-                    expenses = expenses.filterNot { it.id == target.id }
-                    saveAll()
+                    vm.deleteEntry(target)
                     editingLog = null
                 }
             )
@@ -301,14 +213,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             RestoreConfirmDialog(
                 payload = payload,
                 onConfirm = {
-                    totalBalance = payload.balance
-                    dailyDeduction = payload.dailyDeduction
-                    expenses = payload.expenses
-                    customRules = payload.customRules
-                    selectedDateKey = null
-                    selectedMonthKey = null
-                    searchQuery = ""
-                    saveAll()
+                    vm.restoreBackup(payload)
                     pendingRestore = null
                     scope.launch { snackbarHostState.showSnackbar("Restored ${payload.expenses.size} logs!") }
                 },
@@ -317,19 +222,19 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
         if (showSettingsDialog) {
             SettingsDialog(
-                isDarkMode = isDarkMode,
-                dailyDeduction = dailyDeduction,
-                selectedDateKey = selectedDateKey,
-                expenses = expenses,
-                onToggleDarkMode = { isDarkMode = it; saveAll() },
-                onSaveDailyDeduction = { dailyDeduction = it; saveAll() },
-                onSelectDateKey = { key -> selectedDateKey = key; if (key != null) selectedMonthKey = null },
+                isDarkMode = ui.isDarkMode,
+                dailyDeduction = ui.dailyDeduction,
+                selectedDateKey = ui.selectedDateKey,
+                expenses = ui.expenses,
+                onToggleDarkMode = vm::toggleDarkMode,
+                onSaveDailyDeduction = vm::saveDailyDeduction,
+                onSelectDateKey = vm::onSelectDateKey,
                 onOpenTutorial = { showSettingsDialog = false; showTutorialDialog = true },
                 onShowWhatsNew = { showSettingsDialog = false; showWhatsNewDialog = true },
                 onBackupJson = { showSettingsDialog = false; backupActions.launchBackupJson() },
                 onRestoreJson = { showSettingsDialog = false; backupActions.launchRestoreJson() },
                 onExportCsv = { showSettingsDialog = false; backupActions.launchExportCsv() },
-                onShareLogs = { shareExpenseLogs(context, totalBalance, expenses) },
+                onShareLogs = { shareExpenseLogs(context, ui.totalBalance, ui.expenses) },
                 onCheckUpdate = { onResult ->
                     scope.launch {
                         UpdateManager.checkForUpdate(VERSION_TAG)
@@ -340,11 +245,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     }
                 },
                 onResetAll = {
-                    totalBalance = 0.0; dailyDeduction = 0.0
-                    expenses = emptyList(); customRules = emptyMap()
-                    selectedDateKey = null; selectedMonthKey = null; searchQuery = ""
-                    prefs.edit().remove(KEY_LAST_DEDUCT_DAY).remove(KEY_CUSTOM_RULES_JSON).apply()
-                    saveAll()
+                    vm.resetAll()
                     showSettingsDialog = false
                 },
                 onDismiss = { showSettingsDialog = false }
