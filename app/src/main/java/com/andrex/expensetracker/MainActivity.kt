@@ -324,6 +324,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     }
 }
 
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryPickerDialog(
@@ -410,7 +411,6 @@ private fun ExpenseRowCard(
         }
     }
 }
-
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -660,6 +660,7 @@ private fun SettingsDialog(
     )
 }
 
+
 private fun detectCategory(title: String, customRules: Map<String, String>): String? {
     val clean = title.trim().lowercase(Locale.US)
     customRules[clean]?.let { return it }
@@ -825,7 +826,7 @@ private fun persistState(
 
     prefs.edit()
         .putLong(KEY_BALANCE, balance.toBits())
-        .putLong(KEY_DAILY_DEDUCT_DAY, dailyDeduction.toBits())
+        .putLong(KEY_DAILY_DEDUCTION, dailyDeduction.toBits())
         .putBoolean(KEY_DARK_MODE, darkMode)
         .putString(KEY_EXPENSES_JSON, arr.toString())
         .putString(KEY_CUSTOM_RULES_JSON, rulesObj.toString())
