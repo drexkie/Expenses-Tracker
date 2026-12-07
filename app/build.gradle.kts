@@ -32,7 +32,7 @@ android {
                 System.getenv("SIGNING_STORE_FILE")
                     ?: keystoreProperties.getProperty("storeFile")
             if (!storeFilePath.isNullOrBlank()) {
-                storeFile = file(storeFilePath)
+                storeFile = rootProject.file(storeFilePath)
             }
             storePassword =
                 System.getenv("SIGNING_STORE_PASSWORD")
@@ -54,7 +54,8 @@ android {
                 "proguard-rules.pro"
             )
             val releaseConfig = signingConfigs.getByName("release")
-            if (releaseConfig.storeFile != null) {
+            val keystoreFile = releaseConfig.storeFile
+            if (keystoreFile != null && keystoreFile.exists()) {
                 signingConfig = releaseConfig
             }
         }
@@ -94,7 +95,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    // AndroidX & Coroutines
+    // AndroidX, WorkManager & Coroutines
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
