@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -28,17 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 private const val PREFS_NAME = "expense_tracker_prefs"
 private const val KEY_BALANCE = "total_balance"
 private const val KEY_DAILY_DEDUCTION = "daily_deduction"
-private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
 private const val KEY_DARK_MODE = "dark_mode"
-private const val KEY_EXPENSES_JSON = "expenses_json"
+private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
 private const val KEY_CUSTOM_RULES_JSON = "custom_category_rules_json"
 private const val KEY_LAST_SEEN_WHATS_NEW_VER = "last_seen_whats_new_ver"
 private const val KEY_LAST_SEEN_TUTORIAL_VER = "last_seen_tutorial_ver"
@@ -101,7 +96,9 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
 
         if (showWhatsNewDialog) {
             val fetchedNotes = fetchCurrentReleaseNotes(VERSION_TAG)
-            if (!fetchedNotes.isNullOrBlank()) whatsNewNotes = fetchedNotes
+            if (!fetchedNotes.isNullOrBlank()) {
+                whatsNewNotes = fetchedNotes
+            }
         } else if (shouldQueueTutorial) {
             showTutorialDialog = true
             shouldQueueTutorial = false
@@ -126,41 +123,52 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
     }
 
-    val selectedDateTotals = remember(expenses, selectedDateKey) {
-        if (selectedDateKey == null) null
-        else {
-            val dayLogs = expenses.filter { toDateKey(it.timestamp) == selectedDateKey }
-            Pair(
-                dayLogs.filter { !it.isIncome }.sumOf { it.amount },
-                dayLogs.filter { it.isIncome }.sumOf { it.amount }
-            )
-        }
+    val selectedDateTotals: Pair<Double, Double>? = remember(expenses, selectedDateKey) {
+        val activeKey = selectedDateKey ?: return@remember null
+        val dayLogs = expenses.filter { toDateKey(it.timestamp) == activeKey }
+        val spent: Double = dayLogs.filter { !it.isIncome }.sumOf { it.amount }
+        val added: Double = dayLogs.filter { it.isIncome }.sumOf { it.amount }
+        Pair(spent, added)
     }
 
-    val periodTotals = remember(expenses) {
+    val periodTotals: Triple<Double, Double, Double> = remember(expenses) {
         val now = Calendar.getInstance()
         val startOfDay = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+
         val startOfWeek = (now.clone() as Calendar).apply {
             firstDayOfWeek = Calendar.MONDAY
             set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val startOfMonth = (now.clone() as Calendar).apply {
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
-        Triple(
-            expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount },
-            expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount },
-            expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
-        )
+        val startOfMonth = (now.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val todaySpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
+        val weekSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
+        val monthSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
+        Triple(todaySpent, weekSpent, monthSpent)
     }
 
     fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean) {
-        val updatedRules = if (rememberRule) customRules + (title.lowercase(Locale.US) to category) else customRules
+        val updatedRules = if (rememberRule) {
+            customRules + (title.lowercase(Locale.US) to category)
+        } else {
+            customRules
+        }
         val entry = ExpenseLog(
             id = System.nanoTime(),
             title = title,
@@ -199,10 +207,56 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             }
         ) { innerPadding ->
             Column(
-                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                BalanceSummaryCard(totalBalance = totalBalance, periodTotals = periodTotals)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Current Balance", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = String.format(Locale.US, "₱%,.2f", totalBalance),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Today", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.first),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFEF4444)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("This Week", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.second),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF22C55E)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("This Month", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.third),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF22C55E)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -219,7 +273,9 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     OutlinedTextField(
                         value = itemAmount,
                         onValueChange = { raw ->
-                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) itemAmount = raw
+                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                itemAmount = raw
+                            }
                         },
                         label = { Text("₱") },
                         singleLine = true,
@@ -232,21 +288,48 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                             val cleanTitle = itemTitle.trim()
                             if (cleanTitle.isNotEmpty() && parsed > 0.0) {
                                 val detected = detectCategory(cleanTitle, customRules)
-                                if (detected != null) commitExpense(cleanTitle, parsed, detected, false)
-                                else pendingExpense = cleanTitle to parsed
+                                if (detected != null) {
+                                    commitExpense(cleanTitle, parsed, detected, false)
+                                } else {
+                                    pendingExpense = cleanTitle to parsed
+                                }
                             }
                         }
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add Expense")
                     }
                 }
+// --- END OF PART A ---
 
                 selectedDateKey?.let { activeKey ->
-                    ActiveDateFilterBanner(
-                        dateKey = activeKey,
-                        totals = selectedDateTotals ?: (0.0 to 0.0),
-                        onClear = { selectedDateKey = null }
-                    )
+                    val totals = selectedDateTotals ?: Pair(0.0, 0.0)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Date Filter: ${formatDisplayDateKey(activeKey)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            IconButton(onClick = { selectedDateKey = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear Date Filter")
+                            }
+                        }
+                    }
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,15 +344,16 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
 
                 if (filteredExpenses.isEmpty()) {
                     Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        val emptyMsg = selectedDateKey?.let {
+                            "No logs recorded on ${formatDisplayDateKey(it)}."
+                        } ?: "No logs found."
                         Text(
-                            text = if (selectedDateKey != null) {
-                                "No logs recorded on ${formatDisplayDateKey(selectedDateKey!!)}."
-                            } else {
-                                "No logs found."
-                            },
+                            text = emptyMsg,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -280,7 +364,33 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(items = filteredExpenses, key = { it.id }) { entry ->
-                            ExpenseRowCard(entry = entry, onEdit = { editingLog = entry })
+                            val amountColor = if (entry.isIncome) Color(0xFF22C55E) else Color(0xFFEF4444)
+                            val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.title, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${entry.category} • ${formatDate(entry.timestamp)}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Text(
+                                        text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
+                                        fontWeight = FontWeight.Bold,
+                                        color = amountColor,
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    )
+                                    IconButton(onClick = { editingLog = entry }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -358,7 +468,9 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                                 amount = newAmount,
                                 category = if (target.isIncome) "Cash In" else newCategory
                             )
-                        } else current
+                        } else {
+                            current
+                        }
                     }
                     persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     editingLog = null
@@ -387,8 +499,14 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                 },
                 onSelectDateKey = { selectedDateKey = it },
-                onOpenTutorial = { showSettingsDialog = false; showTutorialDialog = true },
-                onShowWhatsNew = { showSettingsDialog = false; showWhatsNewDialog = true },
+                onOpenTutorial = {
+                    showSettingsDialog = false
+                    showTutorialDialog = true
+                },
+                onShowWhatsNew = {
+                    showSettingsDialog = false
+                    showWhatsNewDialog = true
+                },
                 onExportLogs = {
                     val summary = expenses.joinToString("\n") {
                         val sign = if (it.isIncome) "+₱" else "-₱"
@@ -400,11 +518,21 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     }
                     context.startActivity(Intent.createChooser(intent, "Share Logs"))
                 },
-                onCheckUpdate = { onResult -> scope.launch { onResult(fetchLatestReleaseStatus()) } },
+                onCheckUpdate = { onResult ->
+                    scope.launch {
+                        onResult(fetchLatestReleaseStatus())
+                    }
+                },
                 onResetAll = {
-                    totalBalance = 0.0; dailyDeduction = 0.0
-                    expenses = emptyList(); customRules = emptyMap(); selectedDateKey = null
-                    prefs.edit().remove(KEY_LAST_DEDUCT_DAY).remove(KEY_CUSTOM_RULES_JSON).apply()
+                    totalBalance = 0.0
+                    dailyDeduction = 0.0
+                    expenses = emptyList()
+                    customRules = emptyMap()
+                    selectedDateKey = null
+                    prefs.edit()
+                        .remove(KEY_LAST_DEDUCT_DAY)
+                        .remove(KEY_CUSTOM_RULES_JSON)
+                        .apply()
                     persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules)
                     showSettingsDialog = false
                 },
@@ -413,27 +541,3 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
     }
 }
-
-@Composable
-private fun BalanceSummaryCard(totalBalance: Double, periodTotals: Triple<Double, Double, Double>) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Current Balance", style = MaterialTheme.typography.labelMedium)
-            Text(
-                text = String.format(Locale.US, "₱%,.2f", totalBalance),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("Today", style = MaterialTheme.typography.labelSmall)
-                    Text(String.format(Locale.US, "-₱%,.2f", periodTotals.first), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFEF4444))
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("This Week", style = MaterialTheme.typography.labelSmall)
-                    Text(String.format(Locale.US, "-₱%,.2f", periodTotals.second), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFF22C55E))
-                }
-                Column(horizontalAlignment = Alignment.End) {
-           
