@@ -27,6 +27,20 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Generate Temporary Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore temp-release.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias my-key \
+            -storepass password123 \
+            -keypass password123 \
+            -dname "CN=Andrex, OU=Dev, O=ExpenseTracker, L=Kidapawan, S=Cotabato, C=PH"
+          base64 -w 0 temp-release.jks
+          echo ""
+
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
