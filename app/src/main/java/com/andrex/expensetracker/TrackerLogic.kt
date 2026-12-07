@@ -8,7 +8,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import java.util.Date
 import java.util.Locale
 
@@ -49,17 +53,31 @@ internal fun detectCategory(title: String, customRules: Map<String, String>): St
     customRules[clean]?.let { return it }
 
     val keywordMap = mapOf(
+        "Bills" to listOf("water bill", "bill", "electric", "electricity", "kuryente", "cotelco", "internet", "wifi", "pldt", "globe", "converge", "rent", "boarding", "tuition"),
         "Food" to listOf("food", "lunch", "dinner", "breakfast", "snack", "coffee", "kape", "milk tea", "milktea", "rice", "ulam", "bread", "jollibee", "mcdo", "chowking", "mang inasal", "water", "tubig", "burger", "pizza", "merienda"),
         "Fare" to listOf("fare", "pamasahe", "jeep", "jeepney", "tricycle", "trike", "bus", "van", "grab", "angkas", "maxim", "gas", "gasoline", "fuel", "motor", "parking", "toll"),
-        "Bills" to listOf("bill", "electric", "electricity", "kuryente", "cotelco", "water bill", "internet", "wifi", "pldt", "globe", "converge", "rent", "boarding", "tuition"),
         "Shopping" to listOf("shop", "shopee", "lazada", "tiktok", "clothes", "shirt", "shoes", "grocery", "soap", "shampoo", "mall", "gaisano", "kcc", "sm"),
         "Load" to listOf("load", "promo", "data", "gcash", "maya", "smart", "tnt", "tm", "dito", "topup", "top up", "diamond", "dias")
     )
 
     for ((category, keywords) in keywordMap) {
-        if (keywords.any { kw -> clean.contains(kw) }) return category
+        if (keywords.any { kw -> Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(clean) }) {
+            return category
+        }
     }
     return null
+}
+
+internal fun isNewerVersion(latest: String, current: String): Boolean {
+    val latestParts = latest.removePrefix("v").trim().substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+    val currentParts = current.removePrefix("v").trim().substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(latestParts.size, currentParts.size)
+    for (i in 0 until maxLen) {
+        val l = latestParts.getOrElse(i) { 0 }
+        val c = currentParts.getOrElse(i) { 0 }
+        if (l != c) return l > c
+    }
+    return false
 }
 
 internal fun defaultWhatsNewNotes(): String = """
@@ -102,7 +120,7 @@ internal suspend fun fetchLatestReleaseStatus(): UpdateResult = withContext(Disp
         val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         val tag = json.optString("tag_name", "")
         val htmlUrl = json.optString("html_url", REPO_RELEASES_URL)
-        if (tag.isEmpty() || tag == VERSION_TAG) {
+        if (tag.isEmpty() || !isNewerVersion(tag, VERSION_TAG)) {
             UpdateResult.UpToDate
         } else {
             UpdateResult.Available(tag, htmlUrl)
@@ -128,32 +146,55 @@ internal fun applyDailyDeductionIfNeeded(
 ): Pair<Double, List<ExpenseLog>> {
     var bal = readSafeDouble(prefs, KEY_BALANCE, 0.0)
     val daily = readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)
-    val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-    val lastDay = try {
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val lastDayStr = try {
         prefs.getString(KEY_LAST_DEDUCT_DAY, null)
     } catch (_: ClassCastException) {
         null
     }
+    val lastDate = lastDayStr?.let {
+        try { LocalDate.parse(it) } catch (_: Exception) { null }
+    }
+    val daysElapsed = if (lastDate != null) {
+        ChronoUnit.DAYS.between(lastDate, today).coerceIn(0L, 365L)
+    } else {
+        0L
+    }
+
     var list = currentList
-    if (daily > 0.0 && lastDay != null && lastDay != todayKey) {
-        bal -= daily
-        list = listOf(
+    if (daily > 0.0 && lastDate != null && daysElapsed > 0L) {
+        val baseId = System.nanoTime()
+        val nowMillis = System.currentTimeMillis()
+        val missedEntries = (daysElapsed downTo 1L).map { offset ->
+            val entryDate = lastDate.plusDays(offset)
+            val ts = if (offset == daysElapsed) {
+                nowMillis
+            } else {
+                entryDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            }
             ExpenseLog(
-                id = System.nanoTime(),
+                id = baseId + offset,
                 title = "Daily Auto-Deduction",
                 amount = daily,
                 category = "Bills",
-                timestamp = System.currentTimeMillis(),
+                timestamp = ts,
                 isIncome = false
             )
-        ) + list
+        }
+        bal -= daily * daysElapsed
+        list = missedEntries + list
     }
-    prefs.edit().putString(KEY_LAST_DEDUCT_DAY, todayKey).apply()
+    prefs.edit().putString(KEY_LAST_DEDUCT_DAY, today.toString()).apply()
     return bal to list
 }
 
 internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
-    val raw = prefs.getString(KEY_EXPENSES_JSON, "[]") ?: "[]"
+    val raw = try {
+        prefs.getString(KEY_EXPENSES_JSON, "[]") ?: "[]"
+    } catch (_: ClassCastException) {
+        "[]"
+    }
     return try {
         val arr = JSONArray(raw)
         buildList {
@@ -231,30 +272,19 @@ internal fun persistState(
 }
 
 internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Double, Double> {
-    val now = Calendar.getInstance()
-    val startOfDay = (now.clone() as Calendar).apply {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-
-    val startOfWeek = (now.clone() as Calendar).apply {
-        firstDayOfWeek = Calendar.MONDAY
-        set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-
-    val startOfMonth = (now.clone() as Calendar).apply {
-        set(Calendar.DAY_OF_MONTH, 1)
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val startOfWeek = today
+        .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        .atStartOfDay(zone)
+        .toInstant()
+        .toEpochMilli()
+    val startOfMonth = today
+        .withDayOfMonth(1)
+        .atStartOfDay(zone)
+        .toInstant()
+        .toEpochMilli()
 
     val todaySpent = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
     val weekSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
@@ -274,4 +304,3 @@ internal fun formatDisplayDateKey(dateKey: String): String = try {
 
 internal fun formatDate(millis: Long): String =
     SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(Date(millis))
-    
