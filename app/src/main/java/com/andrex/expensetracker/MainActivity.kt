@@ -10,11 +10,29 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -57,9 +75,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     var totalBalance by remember { mutableStateOf(readSafeDouble(prefs, KEY_BALANCE, 0.0)) }
     var dailyDeduction by remember { mutableStateOf(readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)) }
     var customRules by remember { mutableStateOf(loadCustomRules(prefs)) }
-    var expenses by remember {
-        mutableStateOf(applyDailyDeductionIfNeeded(prefs, loadExpenses(prefs)).second)
-    }
+    var expenses by remember { mutableStateOf(loadExpenses(prefs)) }
 
     var showWhatsNewDialog by remember {
         mutableStateOf(prefs.getString(KEY_LAST_SEEN_WHATS_NEW_VER, "") != VERSION_TAG)
@@ -205,7 +221,7 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             }
         }
 
-        if (showWhatsNewDialog) {
+                if (showWhatsNewDialog) {
             WhatsNewDialog(
                 versionTag = VERSION_TAG,
                 notes = whatsNewNotes,
@@ -327,7 +343,19 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                     context.startActivity(Intent.createChooser(intent, "Share Logs"))
                 },
                 onCheckUpdate = { onResult ->
-                    scope.launch { onResult(fetchLatestReleaseStatus()) }
+                    scope.launch {
+                        UpdateManager.checkForUpdate(VERSION_TAG)
+                            .onSuccess { release ->
+                                if (release != null) {
+                                    onResult(UpdateResult.Available(release.tagName, release.apkUrl))
+                                } else {
+                                    onResult(UpdateResult.UpToDate)
+                                }
+                            }
+                            .onFailure { err ->
+                                onResult(UpdateResult.Error(err.message ?: "Update check failed"))
+                            }
+                    }
                 },
                 onResetAll = {
                     totalBalance = 0.0
@@ -346,4 +374,164 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             )
         }
     }
+}
+
+private fun detectCategory(title: String, customRules: Map<String, String>): String? {
+    val clean = title.trim().lowercase(Locale.US)
+    customRules[clean]?.let { return it }
+
+    val keywordMap = mapOf(
+        "Food" to listOf(
+            "food", "lunch", "dinner", "breakfast", "snack", "coffee", "kape",
+            "milk tea", "milktea", "rice", "ulam", "bread", "jollibee", "mcdo",
+            "chowking", "mang inasal", "water", "tubig", "burger", "pizza", "merienda"
+        ),
+        "Fare" to listOf(
+            "fare", "pamasahe", "jeep", "jeepney", "tricycle", "trike", "bus",
+            "van", "grab", "angkas", "maxim", "gas", "gasoline", "fuel", "motor",
+            "parking", "toll"
+        ),
+        "Bills" to listOf(
+            "bill", "electric", "electricity", "kuryente", "cotelco", "water bill",
+            "internet", "wifi", "pldt", "globe", "converge", "rent", "boarding", "tuition"
+        ),
+        "Shopping" to listOf(
+            "shop", "shopee", "lazada", "tiktok", "clothes", "shirt", "shoes",
+            "grocery", "soap", "shampoo", "mall", "gaisano", "kcc", "sm"
+        ),
+        "Load" to listOf(
+            "load", "promo", "data", "gcash", "maya", "smart", "tnt", "tm",
+            "dito", "topup", "top up", "diamond", "dias"
+        )
+    )
+
+    for ((category, keywords) in keywordMap) {
+        if (keywords.any { kw -> clean.contains(kw) }) {
+            return category
+        }
+    }
+    return null
+}
+
+private fun readSafeDouble(prefs: SharedPreferences, key: String, fallback: Double): Double {
+    return try {
+        Double.fromBits(prefs.getLong(key, fallback.toBits()))
+    } catch (_: ClassCastException) {
+        fallback
+    }
+}
+
+private fun applyDailyDeductionIfNeeded(
+    prefs: SharedPreferences,
+    currentList: List<ExpenseLog>
+): Pair<Double, List<ExpenseLog>> {
+    var bal = readSafeDouble(prefs, KEY_BALANCE, 0.0)
+    val daily = readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0)
+    val todayKey = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+    val lastDay = try {
+        prefs.getString(KEY_LAST_DEDUCT_DAY, null)
+    } catch (_: ClassCastException) {
+        null
+    }
+    var list = currentList
+    if (daily > 0.0 && lastDay != null && lastDay != todayKey) {
+        bal -= daily
+        list = listOf(
+            ExpenseLog(
+                id = System.nanoTime(),
+                title = "Daily Auto-Deduction",
+                amount = daily,
+                category = "Bills",
+                timestamp = System.currentTimeMillis(),
+                isIncome = false
+            )
+        ) + list
+    }
+    prefs.edit().putString(KEY_LAST_DEDUCT_DAY, todayKey).apply()
+    return bal to list
+}
+
+private fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
+    val raw = try {
+        prefs.getString(KEY_EXPENSES_JSON, "[]") ?: "[]"
+    } catch (_: ClassCastException) {
+        "[]"
+    }
+    return try {
+        val arr = org.json.JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    ExpenseLog(
+                        id = obj.optLong("id", System.nanoTime() + i),
+                        title = obj.optString("title", ""),
+                        amount = obj.optDouble("amount", 0.0),
+                        category = obj.optString("category", "Others"),
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        isIncome = obj.optBoolean("isIncome", false)
+                    )
+                )
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun loadCustomRules(prefs: SharedPreferences): Map<String, String> {
+    val raw = try {
+        prefs.getString(KEY_CUSTOM_RULES_JSON, "{}") ?: "{}"
+    } catch (_: ClassCastException) {
+        "{}"
+    }
+    return try {
+        val obj = org.json.JSONObject(raw)
+        buildMap {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, obj.optString(k, "Others"))
+            }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+private fun persistState(
+    prefs: SharedPreferences,
+    balance: Double,
+    dailyDeduction: Double,
+    darkMode: Boolean,
+    expenses: List<ExpenseLog>,
+    customRules: Map<String, String>
+) {
+    val arr = org.json.JSONArray()
+    expenses.forEach { item ->
+        arr.put(
+            org.json.JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("amount", item.amount)
+                put("category", item.category)
+                put("timestamp", item.timestamp)
+                put("isIncome", item.isIncome)
+            }
+        )
+    }
+    val rulesObj = org.json.JSONObject()
+    customRules.forEach { (k, v) -> rulesObj.put(k, v) }
+
+    prefs.edit()
+        .putLong(KEY_BALANCE, balance.toBits())
+        .putLong(KEY_DAILY_DEDUCTION, dailyDeduction.toBits())
+        .putBoolean(KEY_DARK_MODE, darkMode)
+        .putString(KEY_EXPENSES_JSON, arr.toString())
+        .putString(KEY_CUSTOM_RULES_JSON, rulesObj.toString())
+        .apply()
+}
+
+private fun formatDate(millis: Long): String {
+    return java.text.SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(java.util.Date(millis))
 }
