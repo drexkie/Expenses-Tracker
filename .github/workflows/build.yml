@@ -15,18 +15,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
 
       - name: Decode Release Keystore
         env:
@@ -45,7 +47,7 @@ jobs:
         run: |
           python3 -m pip install --break-system-packages --quiet pillow
           python3 - <<'EOF'
-          import glob, os, re
+          import glob, os
           from PIL import Image
 
           res_root = "app/src/main/res"
@@ -84,7 +86,6 @@ jobs:
 
           teal_rgba = img.getpixel((0, 0))
           bg_rgb = (teal_rgba[0], teal_rgba[1], teal_rgba[2])
-
           master = img.resize((512, 512), Image.Resampling.LANCZOS)
 
           for xml_path in glob.glob(f"{res_root}/**/ic_launcher*.xml", recursive=True):
@@ -97,7 +98,6 @@ jobs:
               "mipmap-xxhdpi": 432,
               "mipmap-xxxhdpi": 512,
           }
-
           for folder, px in sizes.items():
               out_dir = os.path.join(res_root, folder)
               os.makedirs(out_dir, exist_ok=True)
@@ -106,25 +106,6 @@ jobs:
               solid_bg.paste(resized, mask=resized.split()[3])
               for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
                   solid_bg.save(os.path.join(out_dir, name), format="PNG", optimize=True)
-
-          manifest_path = "app/src/main/AndroidManifest.xml"
-          if os.path.exists(manifest_path):
-              with open(manifest_path, "r", encoding="utf-8") as f:
-                  manifest = f.read()
-              if 'android:icon=' in manifest:
-                  manifest = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher"', manifest)
-              else:
-                  manifest = manifest.replace('<application', '<application android:icon="@mipmap/ic_launcher"', 1)
-
-              if 'android:roundIcon=' in manifest:
-                  manifest = re.sub(r'android:roundIcon="[^"]*"', 'android:roundIcon="@mipmap/ic_launcher_round"', manifest)
-              else:
-                  manifest = manifest.replace('<application', '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
-
-              manifest = re.sub(r'android:theme="[^"]*"', 'android:theme="@style/Theme.ExpenseTracker"', manifest)
-
-              with open(manifest_path, "w", encoding="utf-8") as f:
-                  f.write(manifest)
 
           print("Cropped white frame and generated full-bleed teal mipmaps from:", src_path, "bg:", bg_rgb)
           EOF
@@ -195,15 +176,13 @@ jobs:
           git push -f origin "refs/tags/${{ steps.version.outputs.tag }}"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Expense Tracker ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
           body: |
             Automated signed release build for **${{ steps.version.outputs.tag }}** (Build #${{ github.run_number }}).
-            • Interactive Tutorial: Step-by-step walkthrough on every update (also available in Settings).
-            • What's New? Popup: Shows update highlights when launching a new version.
-            • Filter Logs by Date: Pick any date in Settings to inspect items from that exact day.
-            • GitHub Release Redirect: Updater opens the release directly in GitHub.
+            • Shrunk Release APK: Enabled R8 minification and resource shrinking.
+            • Pinned Gradle 8.11.1 & Node 24 GitHub Actions (no deprecation warnings).
+            • Improved Category Detection, Multi-Day Auto-Deduction & Sunday Week Totals.
           files: app/build/outputs/apk/release/Expense-Tracker.apk
-          
