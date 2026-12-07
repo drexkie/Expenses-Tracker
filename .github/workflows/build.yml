@@ -28,6 +28,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Decode Signing Keystore
+        run: |
+          if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "Error: KEYSTORE_BASE64 secret is missing!"
+            exit 1
+          fi
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
+
       - name: Build crisp full-bleed launcher icons
         run: |
           python3 -m pip install --break-system-packages --quiet pillow
@@ -119,7 +127,7 @@ jobs:
       - name: Auto-Increment Version & Tag
         id: version
         run: |
-          git fetch --tags --prune --force
+          git fetch --tags --force
 
           LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
           if [ -z "$LATEST_TAG" ]; then
@@ -135,8 +143,7 @@ jobs:
             PATCH=$((PATCH + 1))
             NEW_VER="${MAJOR}.${MINOR}.${PATCH}"
             NEW_TAG="v${NEW_VER}"
-            if ! git rev-parse -q --verify "refs/tags/${NEW_TAG}" >/dev/null && \
-               ! git ls-remote --exit-code --tags origin "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
+            if ! git rev-parse -q --verify "refs/tags/${NEW_TAG}" >/dev/null; then
               break
             fi
           done
@@ -180,8 +187,8 @@ jobs:
           name: Expense Tracker ${{ steps.version.outputs.tag }}
           body: |
             Automated build for **${{ steps.version.outputs.tag }}**.
-            - Dynamic version display from BuildConfig
-            - Direct in-app APK update downloader & installer
-            - Daily 10 PM review notifications & auto-deduction support
+            - Separated `+ Cash` dialog from `- Deduct Expense`
+            - Auto-categorization (`Food`, `Fare`, `School`, `Bills`, `Wear`, `Misc`) with double-confirmed keyword learning and item editing
+            - Today In / Out / Net summary with percentage ring & log export
           files: app/build/outputs/apk/debug/Expense-Tracker.apk
           
