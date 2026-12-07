@@ -35,6 +35,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -45,7 +46,7 @@ private const val KEY_LAST_DEDUCT_DAY = "last_deduct_day"
 private const val KEY_DARK_MODE = "dark_mode"
 private const val KEY_EXPENSES_JSON = "expenses_json"
 private const val KEY_CUSTOM_RULES_JSON = "custom_category_rules_json"
-private val APP_VERSION = "v${BuildConfig.VERSION_NAME}"
+private val APP_VERSION = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
 
 private val CATEGORIES = listOf("Food", "Fare", "Bills", "Shopping", "Load", "Others")
@@ -100,6 +101,40 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     val colorScheme = if (isDarkMode) darkColorScheme() else lightColorScheme()
     val filteredExpenses = remember(expenses, selectedFilter) {
         if (selectedFilter == "All") expenses else expenses.filter { it.category == selectedFilter }
+    }
+
+    val periodTotals = remember(expenses) {
+        val now = Calendar.getInstance()
+
+        val startOfDay = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val startOfWeek = (now.clone() as Calendar).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val startOfMonth = (now.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val todaySpent = expenses.filter { it.timestamp >= startOfDay }.sumOf { it.amount }
+        val weekSpent = expenses.filter { it.timestamp >= startOfWeek }.sumOf { it.amount }
+        val monthSpent = expenses.filter { it.timestamp >= startOfMonth }.sumOf { it.amount }
+
+        Triple(todaySpent, weekSpent, monthSpent)
     }
 
     fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean) {
@@ -160,6 +195,39 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
                             fontWeight = FontWeight.Bold,
                             color = if (totalBalance >= 0.0) Color(0xFF22C55E) else Color(0xFFEF4444)
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Today", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.first),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFEF4444)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("This Week", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.second),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF22C55E)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("This Month", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = String.format(Locale.US, "-₱%,.2f", periodTotals.third),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF22C55E)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -229,7 +297,8 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             }
         }
 
-        pendingExpense?.let { (title, amount) ->
+
+             pendingExpense?.let { (title, amount) ->
             CategoryPickerDialog(
                 title = title,
                 amount = amount,
@@ -323,7 +392,6 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
         }
     }
 }
-
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -659,7 +727,6 @@ private fun SettingsDialog(
         }
     )
 }
-
 
 private fun detectCategory(title: String, customRules: Map<String, String>): String? {
     val clean = title.trim().lowercase(Locale.US)
