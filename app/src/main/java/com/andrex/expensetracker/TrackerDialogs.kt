@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
@@ -35,7 +36,7 @@ internal fun CategoryPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Couldn't auto-detect category for \"$title\" (₱${String.format(Locale.US, "%.2f", amount)}). Where should it go?",
+                    "New item: \"$title\" (₱${String.format(Locale.US, "%.2f", amount)}). Where should it go?",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 FlowRow(
@@ -223,15 +224,19 @@ internal fun SettingsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var dailyInput by remember {
         mutableStateOf(if (dailyDeduction == 0.0) "" else String.format(Locale.US, "%.2f", dailyDeduction))
     }
     var updateStatus by remember { mutableStateOf("") }
     var availableUpdate by remember { mutableStateOf<UpdateResult.Available?>(null) }
+    var isChecking by remember { mutableStateOf(false) }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var deleteConfirm by remember { mutableStateOf("") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isDownloading) onDismiss() },
         title = { Text("Settings & App Info") },
         text = {
             Column(
@@ -304,10 +309,13 @@ internal fun SettingsDialog(
                 HorizontalDivider()
                 Text("Installed Version: $APP_VERSION")
                 OutlinedButton(
+                    enabled = !isChecking && !isDownloading,
                     onClick = {
-                        updateStatus = "Checking..."
+                        isChecking = true
+                        updateStatus = "Checking for updates..."
                         availableUpdate = null
                         onCheckUpdate { result ->
+                            isChecking = false
                             when (result) {
                                 is UpdateResult.UpToDate -> updateStatus = "Up to date ($VERSION_TAG)"
                                 is UpdateResult.Error -> updateStatus = result.message
@@ -320,20 +328,74 @@ internal fun SettingsDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Check for Updates")
+                    Text(if (isChecking) "Checking..." else "Check for Updates")
                 }
+
                 if (updateStatus.isNotEmpty()) {
                     Text(updateStatus, style = MaterialTheme.typography.bodySmall)
                 }
+
+                if (isDownloading) {
+                    val pct = downloadProgress
+                    if (pct != null) {
+                        LinearProgressIndicator(
+                            progress = { pct },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Downloading update... ${(pct * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Downloading update...",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
                 availableUpdate?.let { update ->
                     Button(
+                        enabled = !isDownloading,
+                        onClick = {
+                            if (!UpdateManager.canInstallPackages(context)) {
+                                updateStatus = "Please allow 'Install unknown apps' for Expense Tracker, then tap Download & Install again."
+                                UpdateManager.openInstallPermissionSettings(context)
+                                return@Button
+                            }
+                            isDownloading = true
+                            downloadProgress = 0f
+                            updateStatus = "Downloading ${update.tag}..."
+                            scope.launch {
+                                val res = UpdateManager.downloadAndInstallApk(
+                                    context = context,
+                                    apkUrl = update.releaseUrl,
+                                    onProgress = { p ->
+                                        downloadProgress = if (p < 0f) null else p
+                                    }
+                                )
+                                isDownloading = false
+                                res.onSuccess {
+                                    updateStatus = "Opening installer for ${update.tag}..."
+                                }.onFailure { err ->
+                                    updateStatus = err.message ?: "Download failed."
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isDownloading) "Downloading..." else "Download & Install ${update.tag}")
+                    }
+                    TextButton(
+                        enabled = !isDownloading,
                         onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))
                             context.startActivity(intent)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Download ${update.tag} on GitHub")
+                        Text("Open Download in Browser Instead")
                     }
                 }
 
@@ -351,7 +413,7 @@ internal fun SettingsDialog(
                         modifier = Modifier.weight(1f)
                     )
                     Button(
-                        enabled = deleteConfirm == "DELETE",
+                        enabled = deleteConfirm == "DELETE" && !isDownloading,
                         onClick = onResetAll
                     ) {
                         Text("Reset")
@@ -360,7 +422,7 @@ internal fun SettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") }
         }
     )
 }
@@ -394,7 +456,7 @@ internal fun TutorialDialog(
     val steps = listOf(
         "1. Add Cash & Expenses" to "Tap '+ Cash' at the top right to add funds, or enter an item name and ₱ amount to log expenses.",
         "2. Edit & Delete Entries" to "Tap the pencil icon on any row to edit details or delete an entry and automatically restore your balance.",
-        "3. Filter & Updates ($versionTag)" to "Filter logs by category chips or pick any exact date in Settings."
+        "3. Filter & Updates ($versionTag)" to "Filter logs by category chips, pick any exact date in Settings, or update directly inside the app."
     )
     AlertDialog(
         onDismissRequest = onFinish,
