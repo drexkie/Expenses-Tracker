@@ -1,4 +1,4 @@
-package com.andrex.expensetracker
+    package com.andrex.expensetracker
 
 import android.content.Context
 import android.content.Intent
@@ -137,26 +137,32 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
     val periodTotals: Triple<Double, Double, Double> = remember(expenses) {
         val now = Calendar.getInstance()
         val startOfDay = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
         val startOfWeek = (now.clone() as Calendar).apply {
             firstDayOfWeek = Calendar.MONDAY
             set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
         val startOfMonth = (now.clone() as Calendar).apply {
             set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
-        val todaySpent = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
-        val weekSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
-        val monthSpent = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
+        val todaySpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfDay }.sumOf { it.amount }
+        val weekSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfWeek }.sumOf { it.amount }
+        val monthSpent: Double = expenses.filter { !it.isIncome && it.timestamp >= startOfMonth }.sumOf { it.amount }
         Triple(todaySpent, weekSpent, monthSpent)
     }
 
@@ -415,4 +421,141 @@ private fun ExpenseTrackerApp(prefs: SharedPreferences) {
             )
         }
 
-        
+        if (showTutorialDialog) {
+            TutorialDialog(
+                versionTag = VERSION_TAG,
+                onFinish = {
+                    prefs.edit().putString(KEY_LAST_SEEN_TUTORIAL_VER, VERSION_TAG).apply()
+                    showTutorialDialog = false
+                }
+            )
+        }
+
+        pendingExpense?.let { (title, amount) ->
+            CategoryPickerDialog(
+                title = title,
+                amount = amount,
+                onDismiss = { pendingExpense = null },
+                onSelectCategory = { chosenCategory, rememberChoice ->
+                    commitExpense(title, amount, chosenCategory, rememberChoice)
+                    pendingExpense = null
+                }
+            )
+        }
+
+        if (showCashDialog) {
+            AddCashDialog(
+                onDismiss = { showCashDialog = false },
+                onAddCash = { label, added ->
+                    val cashEntry = ExpenseLog(
+                        id = System.nanoTime(),
+                        title = label,
+                        amount = added,
+                        category = "Cash In",
+                        timestamp = System.currentTimeMillis(),
+                        isIncome = true
+                    )
+                    expenses = listOf(cashEntry) + expenses
+                    totalBalance += added
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    showCashDialog = false
+                }
+            )
+        }
+
+        editingLog?.let { target ->
+            EditExpenseDialog(
+                entry = target,
+                onDismiss = { editingLog = null },
+                onSaveEdit = { newTitle, newAmount, newCategory ->
+                    val diff = if (target.isIncome) newAmount - target.amount else target.amount - newAmount
+                    totalBalance += diff
+                    expenses = expenses.map { current ->
+                        if (current.id == target.id) {
+                            current.copy(
+                                title = newTitle,
+                                amount = newAmount,
+                                category = if (target.isIncome) "Cash In" else newCategory
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    editingLog = null
+                },
+                onDeleteEntry = {
+                    totalBalance += if (target.isIncome) -target.amount else target.amount
+                    expenses = expenses.filterNot { it.id == target.id }
+                    deletedHardwiredItems = deletedHardwiredItems + target
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    editingLog = null
+                }
+            )
+        }
+
+        if (showSettingsDialog) {
+            SettingsDialog(
+                isDarkMode = isDarkMode,
+                dailyDeduction = dailyDeduction,
+                selectedDateKey = selectedDateKey,
+                expenses = expenses,
+                deletedHardwiredItems = deletedHardwiredItems,
+                onClearDeletedHardwired = {
+                    deletedHardwiredItems = emptyList()
+                    prefs.edit().remove(KEY_DELETED_HARDWIRED_ITEMS_JSON).apply()
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                },
+                onToggleDarkMode = { enabled ->
+                    isDarkMode = enabled
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                },
+                onSaveDailyDeduction = { newDaily ->
+                    dailyDeduction = newDaily
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                },
+                onSelectDateKey = { selectedDateKey = it },
+                onOpenTutorial = {
+                    showSettingsDialog = false
+                    showTutorialDialog = true
+                },
+                onShowWhatsNew = {
+                    showSettingsDialog = false
+                    showWhatsNewDialog = true
+                },
+                onExportLogs = {
+                    val summary = expenses.joinToString("\n") {
+                        val sign = if (it.isIncome) "+₱" else "-₱"
+                        "${formatDate(it.timestamp)} | [${it.category}] ${it.title}: $sign${String.format(Locale.US, "%.2f", it.amount)}"
+                    }.ifEmpty { "No expense logs." }
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Balance: ₱${String.format(Locale.US, "%.2f", totalBalance)}\n\n$summary")
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share Logs"))
+                },
+                onCheckUpdate = { onResult ->
+                    scope.launch {
+                        onResult(fetchLatestReleaseStatus())
+                    }
+                },
+                onResetAll = {
+                    totalBalance = 0.0
+                    dailyDeduction = 0.0
+                    expenses = emptyList()
+                    customRules = emptyMap()
+                    selectedDateKey = null
+                    prefs.edit()
+                        .remove(KEY_LAST_DEDUCT_DAY)
+                        .remove(KEY_CUSTOM_RULES_JSON)
+                        .remove(KEY_DELETED_HARDWIRED_ITEMS_JSON)
+                        .apply()
+                    deletedHardwiredItems = emptyList()
+                    persistState(prefs, totalBalance, dailyDeduction, isDarkMode, expenses, customRules, deletedHardwiredItems)
+                    showSettingsDialog = false
+                },
+                onDismiss = { showSettingsDialog = false }
+            )
+        }
+    }
+}
