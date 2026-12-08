@@ -97,7 +97,7 @@ private fun ExpenseTrackerApp(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("Expense Tracker", fontWeight = FontWeight.Bold)
+                            Text("Moxie Ledger", fontWeight = FontWeight.Bold)
                             Text(APP_VERSION, style = MaterialTheme.typography.labelSmall)
                         }
                     },
