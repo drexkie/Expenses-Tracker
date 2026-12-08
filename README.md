@@ -1,6 +1,6 @@
-# Expense Tracker — Offline Android Budget App (₱)
+# Moxie Ledger — Offline Android Expense Tracker (₱)
 
-A free, open-source, **offline-first Android expense tracker** and daily budget app built for **Philippine Pesos (₱)** using **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**. No ads, no account required, and your data stays privately on your phone.
+**Moxie Ledger** is a free, open-source, **offline-first Android expense tracker** and daily budget app built for **Philippine Pesos (₱)** using **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**. No ads, no account required, and your data stays privately on your phone.
 
 [![Build & Release APK](https://github.com/drexkie/Expenses-Tracker/actions/workflows/build.yml/badge.svg)](https://github.com/drexkie/Expenses-Tracker/actions/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/drexkie/Expenses-Tracker)](https://github.com/drexkie/Expenses-Tracker/releases/latest)
@@ -19,7 +19,7 @@ A free, open-source, **offline-first Android expense tracker** and daily budget 
 
 | Home Screen | Spending Charts | Settings & Backup |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.jpg" alt="Expense Tracker Android home screen showing balance and logs" width="230"> | <img src="docs/screenshots/charts.jpg" alt="Expense Tracker donut, pie, and bar spending charts" width="230"> | <img src="docs/screenshots/settings.jpg" alt="Expense Tracker settings, backup, and support menu" width="230"> |
+| <img src="docs/screenshots/home.jpg" alt="Moxie Ledger Android expense tracker home screen" width="230"> | <img src="docs/screenshots/charts.jpg" alt="Moxie Ledger donut, pie, and bar spending charts" width="230"> | <img src="docs/screenshots/settings.jpg" alt="Moxie Ledger settings, backup, and support menu" width="230"> |
 
 ## Features
 
@@ -100,7 +100,7 @@ Automated signed release APKs are built via GitHub Actions (`.github/workflows/b
 
 ## Support Development
 
-Expense Tracker is 100% free with no locked features. Optional donations help cover the **Google Play Store** registration fee and future updates—thank you!
+**Moxie Ledger** is 100% free with no locked features. Optional donations help cover the **Google Play Store** registration fee and future updates—thank you!
 
 - **Ko-fi:** https://ko-fi.com/drexsouiey
 - **Buy Me a Coffee:** https://buymeacoffee.com/drexsouiey
@@ -119,14 +119,14 @@ Expense Tracker is 100% free with no locked features. Optional donations help co
 
 ## Frequently Asked Questions
 
-**Does this expense tracker work offline?**
+**Does Moxie Ledger work offline?**
 Yes. All entries are stored locally on your device using Android's Room (SQLite) database. Internet is only used if you manually check for updates or open a support link.
 
 **Is it safe and private?**
-Yes. There are no accounts, ads, or analytics trackers. You can export your data anytime to JSON or CSV.
+Yes. There are no accounts, ads, cloud servers, or analytics trackers. You can export your data anytime to JSON or CSV.
 
 **Why does Android warn me when installing the APK?**
-Because the app is currently distributed directly from GitHub Releases while funding its upcoming Google Play Store release. Every release APK is built automatically from this public source code via GitHub Actions.
+Because Moxie Ledger is currently distributed directly from GitHub Releases while funding its upcoming Google Play Store release. Every release APK is built automatically from this public source code via GitHub Actions.
 
 ## License
 
