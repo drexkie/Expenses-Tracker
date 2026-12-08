@@ -207,7 +207,7 @@ internal fun WhatsNewDialog(
     onDismiss: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {},
         title = { Text("What's New in $versionTag") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
