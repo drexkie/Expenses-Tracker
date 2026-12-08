@@ -182,7 +182,7 @@ internal fun SettingsDialog(
                         enabled = !isDownloading,
                         onClick = {
                             if (!UpdateManager.canInstallPackages(context)) {
-                                updateStatus = "Please allow 'Install unknown apps' for Expense Tracker, then tap Download & Install again."
+                                updateStatus = "Please allow 'Install unknown apps' for Moxie Ledger, then tap Download & Install again."
                                 UpdateManager.openInstallPermissionSettings(context)
                                 return@Button
                             }
