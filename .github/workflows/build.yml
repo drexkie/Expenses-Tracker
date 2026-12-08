@@ -157,7 +157,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: Expense Tracker ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
+          name: Moxie Ledger ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
           body: |
             Automated signed release build for **${{ steps.version.outputs.tag }}** (Build #${{ github.run_number }}).
             • Full-bleed adaptive launcher & splash screen icon (no white border).
