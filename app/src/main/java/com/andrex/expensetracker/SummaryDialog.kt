@@ -59,19 +59,12 @@ internal fun CategorySummaryDialog(
         val today = LocalDate.now(zone)
         when (selectedPeriod) {
             "SELECTED_MONTH" -> expenses.filter { toMonthKey(it.timestamp) == initialMonthKey }
-            "TODAY" -> {
-                val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
-                expenses.filter { it.timestamp >= start }
-            }
-            "WEEK" -> {
-                val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            "TODAY" -> expenses.filter { it.timestamp >= today.atStartOfDay(zone).toInstant().toEpochMilli() }
+            "WEEK" -> expenses.filter {
+                it.timestamp >= today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                     .atStartOfDay(zone).toInstant().toEpochMilli()
-                expenses.filter { it.timestamp >= start }
             }
-            "MONTH" -> {
-                val start = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                expenses.filter { it.timestamp >= start }
-            }
+            "MONTH" -> expenses.filter { it.timestamp >= today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli() }
             else -> expenses
         }
     }
@@ -80,25 +73,24 @@ internal fun CategorySummaryDialog(
     val totalSpent = remember(categoryTotals) { categoryTotals.sumOf { it.second } }
     val totalAdded = remember(scopedLogs) { scopedLogs.filter { it.isIncome }.sumOf { it.amount } }
     val netFlow = totalAdded - totalSpent
-    val isCashInOnly = totalSpent <= 0.0 && totalAdded > 0.0
+    val isCashInOnly = totalSpent <= 0.005 && totalAdded > 0.005
     val chartItems = remember(categoryTotals, totalSpent, totalAdded) {
         when {
-            totalSpent > 0.0 -> categoryTotals
-            totalAdded > 0.0 -> listOf("Cash In" to totalAdded)
+            totalSpent > 0.005 -> categoryTotals
+            totalAdded > 0.005 -> listOf("Cash In" to totalAdded)
             else -> emptyList()
         }
     }
-    val chartTotal = if (totalSpent > 0.0) totalSpent else totalAdded
+    val chartTotal = if (totalSpent > 0.005) totalSpent else totalAdded
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val neutralColor = MaterialTheme.colorScheme.onSurface
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Spending Summary") },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 FlowRow(
@@ -114,10 +106,7 @@ internal fun CategorySummaryDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChartType.entries.forEach { mode ->
                         FilterChip(
                             selected = chartType == mode,
@@ -136,7 +125,7 @@ internal fun CategorySummaryDialog(
                     }
                 }
 
-                if (chartItems.isEmpty() || chartTotal <= 0.0) {
+                if (chartItems.isEmpty() || chartTotal <= 0.005) {
                     EmptyChartState(chartType = chartType, trackColor = trackColor)
                 } else {
                     if (chartType == ChartType.DONUT || chartType == ChartType.PIE) {
@@ -162,12 +151,7 @@ internal fun CategorySummaryDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(color)
-                                        )
+                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(category, fontWeight = FontWeight.Medium)
                                     }
@@ -179,18 +163,12 @@ internal fun CategorySummaryDialog(
                                 }
                                 if (chartType == ChartType.BAR) {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(10.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(trackColor)
+                                        modifier = Modifier.fillMaxWidth().height(10.dp)
+                                            .clip(RoundedCornerShape(5.dp)).background(trackColor)
                                     ) {
                                         Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(barFraction)
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(color)
+                                            modifier = Modifier.fillMaxWidth(barFraction).fillMaxHeight()
+                                                .clip(RoundedCornerShape(5.dp)).background(color)
                                         )
                                     }
                                 }
@@ -210,25 +188,38 @@ internal fun CategorySummaryDialog(
                 }
 
                 HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    SummaryTotalColumn("Cash In", String.format(Locale.US, "+₱%,.2f", totalAdded), GreenPositive, Alignment.Start)
-                    SummaryTotalColumn("Spent", String.format(Locale.US, "-₱%,.2f", totalSpent), RedExpense, Alignment.CenterHorizontally)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    SummaryTotalColumn(
+                        label = "Cash In",
+                        value = if (totalAdded > 0.005) String.format(Locale.US, "+₱%,.2f", totalAdded) else "₱0.00",
+                        color = if (totalAdded > 0.005) GreenPositive else neutralColor,
+                        alignment = Alignment.Start
+                    )
+                    SummaryTotalColumn(
+                        label = "Spent",
+                        value = if (totalSpent > 0.005) String.format(Locale.US, "-₱%,.2f", totalSpent) else "₱0.00",
+                        color = if (totalSpent > 0.005) RedExpense else neutralColor,
+                        alignment = Alignment.CenterHorizontally
+                    )
                     SummaryTotalColumn(
                         label = "Net",
-                        value = String.format(Locale.US, "%s₱%,.2f", if (netFlow >= 0.0) "+" else "-", abs(netFlow)),
-                        color = if (netFlow >= 0.0) GreenPositive else RedExpense,
+                        value = when {
+                            netFlow > 0.005 -> String.format(Locale.US, "+₱%,.2f", netFlow)
+                            netFlow < -0.005 -> String.format(Locale.US, "-₱%,.2f", abs(netFlow))
+                            else -> "₱0.00"
+                        },
+                        color = when {
+                            netFlow > 0.005 -> GreenPositive
+                            netFlow < -0.005 -> RedExpense
+                            else -> neutralColor
+                        },
                         alignment = Alignment.End,
                         bold = true
                     )
                 }
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
@@ -241,9 +232,7 @@ private fun CircularSummaryChart(
     trackColor: Color
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(168.dp)) {
@@ -253,11 +242,7 @@ private fun CircularSummaryChart(
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                 drawCircle(color = trackColor, radius = diameter / 2f, style = Stroke(width = strokePx))
                 if (items.size == 1) {
-                    drawCircle(
-                        color = categoryColor(items.first().first),
-                        radius = diameter / 2f,
-                        style = Stroke(width = strokePx)
-                    )
+                    drawCircle(color = categoryColor(items.first().first), radius = diameter / 2f, style = Stroke(width = strokePx))
                 } else {
                     var startAngle = -90f
                     items.forEach { (category, amount) ->
@@ -298,10 +283,7 @@ private fun CircularSummaryChart(
         }
         if (isDonut) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (isCashInOnly) "Cash In" else "Total Spent",
-                    style = MaterialTheme.typography.labelSmall
-                )
+                Text(if (isCashInOnly) "Cash In" else "Total Spent", style = MaterialTheme.typography.labelSmall)
                 Text(
                     text = String.format(Locale.US, "₱%,.2f", total),
                     style = MaterialTheme.typography.titleMedium,
@@ -316,30 +298,18 @@ private fun CircularSummaryChart(
 @Composable
 private fun EmptyChartState(chartType: ChartType, trackColor: Color) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (chartType == ChartType.BAR) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(trackColor)
-            )
+            Box(modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(trackColor))
         } else {
             Box(contentAlignment = Alignment.Center) {
                 Canvas(modifier = Modifier.size(132.dp)) {
                     if (chartType == ChartType.DONUT) {
                         val strokePx = 22.dp.toPx()
-                        drawCircle(
-                            color = trackColor,
-                            radius = (size.minDimension - strokePx) / 2f,
-                            style = Stroke(width = strokePx)
-                        )
+                        drawCircle(color = trackColor, radius = (size.minDimension - strokePx) / 2f, style = Stroke(width = strokePx))
                     } else {
                         drawCircle(color = trackColor, radius = size.minDimension / 2f)
                     }
