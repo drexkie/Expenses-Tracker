@@ -7,19 +7,27 @@ A free, open-source, **offline-first Android expense tracker** and daily budget 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)
 
+🌐 **Website:** https://drexkie.github.io/Expenses-Tracker/
+
 ## Download & Install (APK)
 
 1. Go to the **[Latest Release](https://github.com/drexkie/Expenses-Tracker/releases/latest)** page and download **`Expense-Tracker.apk`** (~2 MB).
 2. Open the downloaded file on your Android phone (enable *Install unknown apps* if prompted).
 3. Future updates can be installed directly inside the app via **Settings → Check for Updates**.
 
+## Screenshots
+
+| Home Screen | Spending Charts | Settings & Backup |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.jpg" alt="Expense Tracker Android home screen showing balance and logs" width="230"> | <img src="docs/screenshots/charts.jpg" alt="Expense Tracker donut, pie, and bar spending charts" width="230"> | <img src="docs/screenshots/settings.jpg" alt="Expense Tracker settings, backup, and support menu" width="230"> |
+
 ## Features
 
 - **100% Free & Offline:** Works without an internet connection, login, subscription, or ads.
 - **Balance & Cash-In Tracking:** Log daily expenses and cash additions with live balance updates in Philippine Pesos (**₱**).
-- **Period Totals:** Instant totals for **Today**, **This Week** (Monday rollover), and **This Month**.
+- **Net Period Totals:** Instant color-coded totals for **Today**, **This Week** (Monday rollover), and **This Month** (green for net added, red for net deduction, neutral for `₱0.00`).
 - **Smart Auto-Categorization:** Detects `Food`, `Fare`, `Bills`, `Shopping`, `Load`, and `Others` using whole-word **English & Filipino** keywords, and remembers your custom rules.
-- **Spending Summary Charts:** Toggle between interactive **Donut** and **Bar** category charts with Cash In, Spent, and Net totals.
+- **Spending Summary Charts:** Switch between interactive **Donut**, **Pie**, and **Bar** charts (with automatic `Cash In` preview when no expenses are logged yet) plus Cash In, Spent, and Net totals.
 - **Search & Filters:** Live search by item or category, category filter chips, month picker, and exact-date picker.
 - **Daily Auto-Deduction:** Optional recurring daily deduction that automatically catches up across missed days.
 - **10:00 PM Daily Review:** Scheduled WorkManager notification summarizing daily spending, cash added, and remaining balance.
@@ -43,6 +51,11 @@ A free, open-source, **offline-first Android expense tracker** and daily budget 
 Expenses-Tracker/
 ├── .github/workflows/
 │   └── build.yml                   # Automated signed APK build & GitHub Release CI
+├── docs/                           # GitHub Pages website (SEO landing page)
+│   ├── index.html
+│   ├── robots.txt
+│   ├── sitemap.xml
+│   └── screenshots/                # App screenshots (home, charts, settings)
 ├── app/
 │   ├── build.gradle.kts            # App dependencies, R8 shrinking & signing config
 │   ├── proguard-rules.pro          # Keep rules for Room, OkHttp, Gson & Compose
@@ -52,30 +65,22 @@ Expenses-Tracker/
 │       │   ├── MainActivity.kt         # App entry point & main screen layout
 │       │   ├── ExpenseViewModel.kt     # StateFlow UI state, Room migration & filtering
 │       │   ├── ExpenseDatabase.kt      # Room entities, DAO & database instance
-│       │   ├── TrackerLogic.kt         # Categorization, rollover & auto-deduction logic
+│       │   ├── TrackerLogic.kt         # Categorization, rollover, net totals & backups
 │       │   ├── TrackerComponents.kt    # Reusable Material 3 cards, chips & rows
 │       │   ├── TrackerDialogs.kt       # Add/edit entry, date picker & update dialogs
-│       │   ├── SummaryDialog.kt        # Canvas Donut & Bar spending summary charts
-│       │   ├── SettingsDialog.kt       # App preferences, theme, backup, support & reset
-│       │   ├── SupportDialog.kt        # Optional donation links & GCash/MariBank QR viewer
+│       │   ├── SummaryDialog.kt        # Canvas Donut, Pie & Bar summary charts
+│       │   ├── SettingsDialog.kt       # Preferences, theme, backup, support & reset
+│       │   ├── SupportDialog.kt        # Donation links & GCash/MariBank QR viewer
 │       │   ├── BackupLaunchers.kt      # JSON backup/restore & CSV export launchers
 │       │   ├── DailyReviewWorker.kt    # 10:00 PM daily notification worker
 │       │   ├── UpdateManager.kt        # GitHub Releases check & atomic APK downloader
-│       │   ├── DataModels.kt           # Legacy data models (kept for reference/migration)
+│       │   ├── DataModels.kt           # Legacy data models (reference/migration)
 │       │   └── StorageManager.kt       # Legacy SharedPreferences helper (reference)
 │       └── res/
-│           ├── drawable/
-│           │   ├── ic_launcher_foreground.png  # Adaptive launcher icon foreground
-│           │   ├── qr_gcash.jpg                # GCash InstaPay donation QR
-│           │   └── qr_maribank.jpg             # MariBank InstaPay donation QR
-│           ├── mipmap-anydpi-v26/
-│           │   ├── ic_launcher.xml             # Adaptive icon config
-│           │   └── ic_launcher_round.xml       # Round adaptive icon config
-│           ├── values/
-│           │   ├── ic_launcher_background.xml  # Adaptive icon background color
-│           │   └── themes.xml                  # Splash & Material 3 app theme
-│           └── xml/
-│               └── file_paths.xml              # FileProvider cache path for APK/QR sharing
+│           ├── drawable/               # Adaptive icon foreground & InstaPay QR images
+│           ├── mipmap-anydpi-v26/      # Adaptive launcher icon configs
+│           ├── values/                 # Icon background color & Material 3 themes
+│           └── xml/file_paths.xml      # FileProvider cache path for APK/QR sharing
 ├── build.gradle.kts                # Root Gradle plugins
 ├── gradle.properties               # Gradle & JVM settings
 ├── settings.gradle.kts             # Project module & repository configuration
