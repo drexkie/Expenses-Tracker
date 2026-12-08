@@ -43,14 +43,20 @@ internal fun BalanceSummaryCard(
     totalBalance: Double,
     periodTotals: Triple<Double, Double, Double>
 ) {
+    val neutral = MaterialTheme.colorScheme.onSurface
+    val (balText, balColor) = when {
+        totalBalance > 0.005 -> String.format(Locale.US, "₱%,.2f", totalBalance) to GreenPositive
+        totalBalance < -0.005 -> String.format(Locale.US, "-₱%,.2f", -totalBalance) to RedExpense
+        else -> "₱0.00" to neutral
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text("Current Balance", style = MaterialTheme.typography.labelMedium)
             Text(
-                text = String.format(Locale.US, "₱%,.2f", totalBalance),
+                text = balText,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (totalBalance >= 0.0) GreenPositive else RedExpense
+                color = balColor
             )
             Spacer(modifier = Modifier.height(12.dp))
             Row(
@@ -67,13 +73,18 @@ internal fun BalanceSummaryCard(
 
 @Composable
 private fun PeriodStat(label: String, amount: Double, alignment: Alignment.Horizontal) {
+    val (text, color) = when {
+        amount > 0.005 -> String.format(Locale.US, "+₱%,.2f", amount) to GreenPositive
+        amount < -0.005 -> String.format(Locale.US, "-₱%,.2f", -amount) to RedExpense
+        else -> "₱0.00" to MaterialTheme.colorScheme.onSurface
+    }
     Column(horizontalAlignment = alignment) {
         Text(label, style = MaterialTheme.typography.labelSmall)
         Text(
-            text = String.format(Locale.US, "-₱%,.2f", amount),
+            text = text,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
-            color = RedExpense
+            color = color
         )
     }
 }
@@ -101,9 +112,7 @@ internal fun QuickEntryRow(
         OutlinedTextField(
             value = itemAmount,
             onValueChange = { raw ->
-                if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                    onAmountChange(raw)
-                }
+                if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) onAmountChange(raw)
             },
             label = { Text("₱") },
             singleLine = true,
@@ -125,7 +134,6 @@ internal fun SearchAndMonthBar(
     onSelectMonth: (String?) -> Unit
 ) {
     var monthMenuExpanded by remember { mutableStateOf(false) }
-
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -146,17 +154,12 @@ internal fun SearchAndMonthBar(
             singleLine = true,
             modifier = Modifier.weight(1f)
         )
-
         Box {
             OutlinedButton(
                 onClick = { monthMenuExpanded = true },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
             ) {
-                Icon(
-                    Icons.Default.CalendarMonth,
-                    contentDescription = "Select Month",
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(Icons.Default.CalendarMonth, contentDescription = "Select Month", modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = selectedMonthKey?.let { formatDisplayMonthKey(it) } ?: "Month",
@@ -164,41 +167,18 @@ internal fun SearchAndMonthBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            DropdownMenu(
-                expanded = monthMenuExpanded,
-                onDismissRequest = { monthMenuExpanded = false }
-            ) {
+            DropdownMenu(expanded = monthMenuExpanded, onDismissRequest = { monthMenuExpanded = false }) {
                 DropdownMenuItem(
-                    text = {
-                        Text(
-                            "All Months",
-                            fontWeight = if (selectedMonthKey == null) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    onClick = {
-                        onSelectMonth(null)
-                        monthMenuExpanded = false
-                    }
+                    text = { Text("All Months", fontWeight = if (selectedMonthKey == null) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { onSelectMonth(null); monthMenuExpanded = false }
                 )
                 if (availableMonths.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text("No recorded months yet") },
-                        enabled = false,
-                        onClick = {}
-                    )
+                    DropdownMenuItem(text = { Text("No recorded months yet") }, enabled = false, onClick = {})
                 } else {
                     availableMonths.forEach { key ->
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    formatDisplayMonthKey(key),
-                                    fontWeight = if (selectedMonthKey == key) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            onClick = {
-                                onSelectMonth(key)
-                                monthMenuExpanded = false
-                            }
+                            text = { Text(formatDisplayMonthKey(key), fontWeight = if (selectedMonthKey == key) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { onSelectMonth(key); monthMenuExpanded = false }
                         )
                     }
                 }
@@ -218,18 +198,12 @@ internal fun ActiveFilterBanner(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(text = label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
                     text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second),
                     style = MaterialTheme.typography.bodySmall
@@ -266,63 +240,40 @@ internal fun ExpenseLogsList(
 ) {
     if (filteredExpenses.isEmpty()) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 24.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = emptyMessage,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(emptyMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(
-            items = filteredExpenses,
-            key = { it.id },
-            contentType = { it.isIncome }
-        ) { entry ->
+    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(items = filteredExpenses, key = { it.id }, contentType = { it.isIncome }) { entry ->
             val amountColor = if (entry.isIncome) GreenPositive else RedExpense
             val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
             val dotColor = if (entry.isIncome) GreenPositive else categoryColor(entry.category)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
+                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
                     Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            entry.title,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "${entry.category} • ${formatDate(entry.timestamp)}",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${entry.category} • ${formatDate(entry.timestamp)}",
-                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Text(
                         text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
                         fontWeight = FontWeight.Bold,
                         color = amountColor,
-                        modifier = Modifier.padding(end = 8.dp)
+                        maxLines = 1,
+                        modifier = Modifier.padding(end = 6.dp)
                     )
                     IconButton(onClick = { onEditClick(entry) }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit")
