@@ -58,7 +58,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Expense Tracker is 100% free with no locked features. Optional donations help fund the Google Play Store release and future updates—thank you!",
+                    "Moxie Ledger is 100% free with no locked features. Optional donations help fund the Google Play Store release and future updates—thank you!",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -92,7 +92,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
                         onClick = {
                             activeQr = QrOption(
                                 title = "GCash QR",
-                                fileSlug = "expense-tracker-gcash-qr.png",
+                                fileSlug = "moxie-ledger-gcash-qr.png"
                                 resId = R.drawable.qr_gcash,
                                 hint = "Scan or save to upload inside GCash / any InstaPay app."
                             )
@@ -105,7 +105,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
                         onClick = {
                             activeQr = QrOption(
                                 title = "MariBank QR",
-                                fileSlug = "expense-tracker-maribank-qr.png",
+                                fileSlug = "moxie-ledger-maribank-qr.png",
                                 resId = R.drawable.qr_maribank,
                                 hint = "Scan or save to upload inside MariBank / any InstaPay app."
                             )
@@ -205,7 +205,7 @@ private fun saveQrToGallery(context: Context, qr: QrOption) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, qr.fileSlug)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ExpenseTracker")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/MoxieLedger")
         }
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -213,7 +213,7 @@ private fun saveQrToGallery(context: Context, qr: QrOption) {
         resolver.openOutputStream(uri)?.use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         } ?: error("Unable to write image file.")
-        Toast.makeText(context, "${qr.title} saved to Pictures/ExpenseTracker.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "${qr.title} saved to Pictures/MoxieLedger.", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         Toast.makeText(context, "Save failed: ${e.message ?: "error"}", Toast.LENGTH_SHORT).show()
     }
