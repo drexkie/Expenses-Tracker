@@ -83,9 +83,9 @@ internal fun rememberBackupActions(
 
     return remember(backupJsonLauncher, restoreJsonLauncher, exportCsvLauncher) {
         BackupActions(
-            launchBackupJson = { backupJsonLauncher.launch("expense-tracker-backup-${LocalDate.now()}.json") },
+            launchBackupJson = { backupJsonLauncher.launch("moxie-ledger-backup-${LocalDate.now()}.json") },
             launchRestoreJson = { restoreJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-            launchExportCsv = { exportCsvLauncher.launch("expense-tracker-${LocalDate.now()}.csv") }
+            launchBackupJson = { backupJsonLauncher.launch("moxie-ledger-backup-${LocalDate.now()}.json") },
         )
     }
 }
