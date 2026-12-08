@@ -64,12 +64,10 @@ jobs:
               raise SystemExit(0)
 
           img = Image.open(src_path).convert("RGBA")
-          # Resize adaptive foreground to crisp xxxhdpi 108dp (432x432)
           img.resize((432, 432), Image.Resampling.LANCZOS).save(
               src_path, format="PNG", optimize=True
           )
 
-          # Generate fallback mipmap PNGs while keeping mipmap-anydpi-v26 adaptive XMLs
           res_root = "app/src/main/res"
           sizes = {
               "mipmap-mdpi": 48,
@@ -88,12 +86,13 @@ jobs:
           print("Optimized full-bleed adaptive icon foreground (432x432) and fallback mipmaps.")
           EOF
 
-      - name: Auto-Increment Version & Tag
+      - name: Auto-Increment Version & Generate Changelog
         id: version
         run: |
           git fetch --tags --force
 
-          LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
+          PREV_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
+          LATEST_TAG="$PREV_TAG"
           if [ -z "$LATEST_TAG" ]; then
             LATEST_TAG="v1.0.1"
           fi
@@ -113,9 +112,31 @@ jobs:
           done
 
           BUILD_NUM=${{ github.run_number }}
-
           sed -i "s/versionCode = .*/versionCode = ${BUILD_NUM}/" app/build.gradle.kts
           sed -i "s/versionName = \".*\"/versionName = \"${NEW_VER}\"/" app/build.gradle.kts
+
+          mkdir -p app/src/main/assets
+          CHANGES=""
+          if [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
+            CHANGES=$(git log -n 30 "${PREV_TAG}..HEAD" --no-merges --pretty=format:'• %s' -- app/ build.gradle.kts settings.gradle.kts gradle.properties | awk '!seen[$0]++ && n < 20 { print; n++ }')
+            if [ -z "$CHANGES" ]; then
+              CHANGES=$(git log -n 30 "${PREV_TAG}..HEAD" --no-merges --pretty=format:'• %s' | awk '!seen[$0]++ && n < 20 { print; n++ }')
+            fi
+            HEADER_APP="Changes since ${PREV_TAG}:"
+            HEADER_GH="**Moxie Ledger ${NEW_TAG}** (Build #${BUILD_NUM}) — Changes since \`${PREV_TAG}\`:"
+          else
+            CHANGES=$(git log -n 10 --no-merges --pretty=format:'• %s' | awk '!seen[$0]++')
+            HEADER_APP="What's new in ${NEW_TAG}:"
+            HEADER_GH="**Moxie Ledger ${NEW_TAG}** (Build #${BUILD_NUM}):"
+          fi
+
+          if [ -z "$CHANGES" ]; then
+            CHANGES="• Bug fixes and stability improvements."
+          fi
+
+          printf '%s\n\n%s\n' "$HEADER_APP" "$CHANGES" > app/src/main/assets/whats_new.txt
+          printf '%s\n\n%s\n' "$HEADER_GH" "$CHANGES" > release_notes.txt
+          cat app/src/main/assets/whats_new.txt
 
           echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
@@ -158,8 +179,5 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Moxie Ledger ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
-          body: |
-            Automated signed release build for **${{ steps.version.outputs.tag }}** (Build #${{ github.run_number }}).
-            • Full-bleed adaptive launcher & splash screen icon (no white border).
-            • Room database + ViewModel, Donut & Bar charts, Search, Month picker, JSON/CSV backup & in-app updater.
+          body_path: release_notes.txt
           files: app/build/outputs/apk/release/Expense-Tracker.apk
