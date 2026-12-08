@@ -156,10 +156,10 @@ jobs:
             gradle assembleRelease --no-daemon
           fi
 
-      - name: Rename APK to Expense-Tracker.apk
+      - name: Rename APK to Moxie-Ledger.apk
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          APK_DST="app/build/outputs/apk/release/Expense-Tracker.apk"
+          APK_DST="app/build/outputs/apk/release/Moxie-Ledger.apk"
           if [ ! -f "$APK_SRC" ]; then
             echo "Error: Signed APK not found at $APK_SRC. Refusing to publish unsigned build."
             exit 1
@@ -180,4 +180,4 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Moxie Ledger ${{ steps.version.outputs.tag }} (Build ${{ github.run_number }})
           body_path: release_notes.txt
-          files: app/build/outputs/apk/release/Expense-Tracker.apk
+          files: app/build/outputs/apk/release/Moxie-Ledger.apk
