@@ -1,10 +1,12 @@
 package com.andrex.expensetracker
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 internal val GreenPositive = Color(0xFF22C55E)
@@ -50,7 +53,7 @@ internal fun BalanceSummaryCard(
         else -> "₱0.00" to neutral
     }
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text("Current Balance", style = MaterialTheme.typography.labelMedium)
             Text(
                 text = balText,
@@ -58,7 +61,7 @@ internal fun BalanceSummaryCard(
                 fontWeight = FontWeight.Bold,
                 color = balColor
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -247,36 +250,80 @@ internal fun ExpenseLogsList(
         }
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(items = filteredExpenses, key = { it.id }, contentType = { it.isIncome }) { entry ->
-            val amountColor = if (entry.isIncome) GreenPositive else RedExpense
-            val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
-            val dotColor = if (entry.isIncome) GreenPositive else categoryColor(entry.category)
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val topEntryId = filteredExpenses.firstOrNull()?.id
+    var lastTopId by remember { mutableStateOf<Long?>(null) }
+    val showJumpToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 }
+    }
+
+    LaunchedEffect(topEntryId) {
+        if (topEntryId != null && lastTopId != null && topEntryId != lastTopId) {
+            if (listState.firstVisibleItemIndex > 8) listState.scrollToItem(0)
+            else listState.animateScrollToItem(0)
+        }
+        lastTopId = topEntryId
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Recent Logs (${filteredExpenses.size})",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (showJumpToTop) {
+                Text(
+                    text = "Latest ↑",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { scope.launch { listState.animateScrollToItem(0) } }
+                )
+            }
+        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(bottom = 20.dp)
+        ) {
+            items(items = filteredExpenses, key = { it.id }, contentType = { it.isIncome }) { entry ->
+                val amountColor = if (entry.isIncome) GreenPositive else RedExpense
+                val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
+                val dotColor = if (entry.isIncome) GreenPositive else categoryColor(entry.category)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "${entry.category} • ${formatDate(entry.timestamp)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
-                            text = "${entry.category} • ${formatDate(entry.timestamp)}",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
+                            fontWeight = FontWeight.Bold,
+                            color = amountColor,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.padding(end = 6.dp)
                         )
-                    }
-                    Text(
-                        text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
-                        fontWeight = FontWeight.Bold,
-                        color = amountColor,
-                        maxLines = 1,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
-                    IconButton(onClick = { onEditClick(entry) }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit")
+                        IconButton(onClick = { onEditClick(entry) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit")
+                        }
                     }
                 }
             }
