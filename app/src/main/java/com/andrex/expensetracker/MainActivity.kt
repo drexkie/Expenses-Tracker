@@ -47,6 +47,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun readBundledWhatsNew(context: Context): String = try {
+    context.assets.open("whats_new.txt").bufferedReader().use { it.readText() }.trim()
+        .ifEmpty { "• Bug fixes and stability improvements." }
+} catch (_: Exception) {
+    "• Bug fixes and stability improvements."
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExpenseTrackerApp(
@@ -59,8 +66,8 @@ private fun ExpenseTrackerApp(
     val ui by vm.uiState.collectAsState()
 
     var showWhatsNewDialog by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_WHATS_NEW_VER, "") != VERSION_TAG) }
-    var whatsNewNotes by remember { mutableStateOf(defaultWhatsNewNotes()) }
-    var shouldQueueTutorial by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_TUTORIAL_VER, "") != VERSION_TAG) }
+    val whatsNewNotes = remember { readBundledWhatsNew(context) }
+    var shouldQueueTutorial by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_TUTORIAL_VER, "").isNullOrEmpty()) }
     var showTutorialDialog by remember { mutableStateOf(false) }
 
     var pendingExpense by remember { mutableStateOf<Pair<String, Double>?>(null) }
@@ -80,9 +87,7 @@ private fun ExpenseTrackerApp(
     )
 
     LaunchedEffect(Unit) {
-        if (showWhatsNewDialog) {
-            fetchCurrentReleaseNotes(VERSION_TAG)?.let { whatsNewNotes = it }
-        } else if (shouldQueueTutorial) {
+        if (!showWhatsNewDialog && shouldQueueTutorial) {
             showTutorialDialog = true
             shouldQueueTutorial = false
         }
