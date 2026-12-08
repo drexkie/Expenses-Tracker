@@ -1,98 +1,128 @@
-# Expense Tracker
+# Expense Tracker — Offline Android Budget App (₱)
 
-A lightweight, offline-first Android app for tracking daily cash flow and expenses in Philippine Pesos (**₱**), built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**.
+A free, open-source, **offline-first Android expense tracker** and daily budget app built for **Philippine Pesos (₱)** using **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**. No ads, no account required, and your data stays privately on your phone.
 
 [![Build & Release APK](https://github.com/drexkie/Expenses-Tracker/actions/workflows/build.yml/badge.svg)](https://github.com/drexkie/Expenses-Tracker/actions/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/drexkie/Expenses-Tracker)](https://github.com/drexkie/Expenses-Tracker/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)
+
+## Download & Install (APK)
+
+1. Go to the **[Latest Release](https://github.com/drexkie/Expenses-Tracker/releases/latest)** page and download **`Expense-Tracker.apk`** (~2 MB).
+2. Open the downloaded file on your Android phone (enable *Install unknown apps* if prompted).
+3. Future updates can be installed directly inside the app via **Settings → Check for Updates**.
 
 ## Features
 
-- **Balance & Cash-In Tracking:** Record expenses and cash additions with live balance updates.
-- **Period Totals:** View spending totals for **Today**, **This Week** (Monday start), and **This Month**.
-- **Smart Auto-Categorization:** Detects categories (`Food`, `Fare`, `Bills`, `Shopping`, `Load`, `Others`) using whole-word English & Filipino keywords, plus remembers your custom rules.
-- **Spending Summary Charts:** Toggle between interactive **Donut** and **Bar** category breakdowns with Cash In, Spent, and Net flow totals.
-- **Search & Filtering:** Live search by item or category, filter chips, month picker, and exact-date picker.
+- **100% Free & Offline:** Works without an internet connection, login, subscription, or ads.
+- **Balance & Cash-In Tracking:** Log daily expenses and cash additions with live balance updates in Philippine Pesos (**₱**).
+- **Period Totals:** Instant totals for **Today**, **This Week** (Monday rollover), and **This Month**.
+- **Smart Auto-Categorization:** Detects `Food`, `Fare`, `Bills`, `Shopping`, `Load`, and `Others` using whole-word **English & Filipino** keywords, and remembers your custom rules.
+- **Spending Summary Charts:** Toggle between interactive **Donut** and **Bar** category charts with Cash In, Spent, and Net totals.
+- **Search & Filters:** Live search by item or category, category filter chips, month picker, and exact-date picker.
 - **Daily Auto-Deduction:** Optional recurring daily deduction that automatically catches up across missed days.
-- **10:00 PM Daily Review:** Background notification via WorkManager summarizing today's spending, additions, and current balance.
-- **Backup, Restore & Export:** Save/restore full JSON backups, export CSV files for Excel/Google Sheets, or share plain-text summaries.
-- **In-App Updates:** Checks GitHub Releases using semantic versioning, downloads the latest signed APK with live progress, and launches the Android installer.
-- **Dark & Light Themes:** Toggleable Material 3 theme with matching dark splash screen and full-bleed adaptive icon.
-- **Compact & Fast:** Local SQLite storage via Room with off-main-thread filtering and R8 code/resource shrinking (~2 MB release APK).
+- **10:00 PM Daily Review:** Scheduled WorkManager notification summarizing daily spending, cash added, and remaining balance.
+- **Backup, Restore & Export:** Export/import full **JSON** backups, export **CSV** for Excel or Google Sheets, or share plain-text summaries.
+- **In-App APK Updater:** Checks GitHub Releases via semantic versioning, downloads signed APKs with live progress, and launches the installer.
+- **Dark & Light Themes:** Material 3 theme toggle with matching splash screen and full-bleed adaptive icon.
+- **Built-In Support Options:** Optional donation links and saveable/shareable Philippines InstaPay QR codes under **Settings**.
+- **Fast & Lightweight:** Local SQLite database via Room, off-main-thread filtering, and R8 shrinking.
 
-## Requirements
+## Requirements & Tech Stack
 
-- **Android:** 8.0 Oreo (API 26) or higher (`targetSdk 35`)
-
-## Download & Install
-
-1. Download the latest `Expense-Tracker.apk` from [GitHub Releases](https://github.com/drexkie/Expenses-Tracker/releases/latest).
-2. Open the APK on your Android device and allow **Install unknown apps** if prompted.
-3. For future updates, open **Settings → Check for Updates → Download & Install** directly inside the app (install over the existing version—do not uninstall—to keep your saved data).
-
-## Tech Stack
-
-- **Language:** Kotlin 2.0.21
-- **UI:** Jetpack Compose + Material 3 (`compose-bom:2024.12.01`)
-- **Architecture:** `AndroidViewModel` + Kotlin `StateFlow` / Coroutines
-- **Database:** Room 2.6.1 (KSP `2.0.21-1.0.28`) with automatic one-time migration from `SharedPreferences`
-- **Background Work:** AndroidX WorkManager 2.10.0
-- **Networking:** OkHttp 4.12.0
-- **Build & CI:** Gradle 8.11.1, AGP 8.7.3, R8 minification & resource shrinking, GitHub Actions
+- **Android:** 8.0 Oreo (`minSdk 26`) or higher — targets Android 15 (`targetSdk 35`)
+- **Language & UI:** Kotlin `2.0.21`, Jetpack Compose, Material 3
+- **Architecture & Storage:** Room `2.6.1` (KSP), ViewModel + StateFlow
+- **Background & Network:** WorkManager `2.10.0`, OkHttp `4.12.0`
+- **Build System:** Gradle `8.11.1`, Android Gradle Plugin `8.7.3`, JDK 17
 
 ## Project Structure
 
 ```text
-app/src/main/java/com/andrex/expensetracker/
-├── MainActivity.kt         # Activity entry point, top bar, screen layout & dialog host
-├── ExpenseViewModel.kt     # UI state, off-main-thread filtering, Room actions & migration
-├── ExpenseDatabase.kt      # Room entity, DAO, and database singleton
-├── TrackerComponents.kt    # Reusable Compose UI (balance card, entry bar, search, list)
-├── TrackerDialogs.kt       # Category picker, add/edit/delete, What's New & tutorial dialogs
-├── SummaryDialog.kt        # Donut & Bar category spending summary charts
-├── SettingsDialog.kt       # Preferences, backup/export actions & in-app updater UI
-├── BackupLaunchers.kt      # SAF file pickers for JSON backup/restore, CSV export & share
-├── TrackerLogic.kt         # Keyword rules, backup/CSV helpers, date/version utilities
-├── UpdateManager.kt        # GitHub release checker & APK downloader/installer
-├── DailyReviewWorker.kt    # 10:00 PM daily summary notification worker
-├── DataModels.kt           # Legacy model reference
-└── StorageManager.kt       # Legacy SharedPreferences/Gson helper reference
+Expenses-Tracker/
+├── .github/workflows/
+│   └── build.yml                   # Automated signed APK build & GitHub Release CI
+├── app/
+│   ├── build.gradle.kts            # App dependencies, R8 shrinking & signing config
+│   ├── proguard-rules.pro          # Keep rules for Room, OkHttp, Gson & Compose
+│   └── src/main/
+│       ├── AndroidManifest.xml     # App permissions, theme & FileProvider config
+│       ├── java/com/andrex/expensetracker/
+│       │   ├── MainActivity.kt         # App entry point & main screen layout
+│       │   ├── ExpenseViewModel.kt     # StateFlow UI state, Room migration & filtering
+│       │   ├── ExpenseDatabase.kt      # Room entities, DAO & database instance
+│       │   ├── TrackerLogic.kt         # Categorization, rollover & auto-deduction logic
+│       │   ├── TrackerComponents.kt    # Reusable Material 3 cards, chips & rows
+│       │   ├── TrackerDialogs.kt       # Add/edit entry, date picker & update dialogs
+│       │   ├── SummaryDialog.kt        # Canvas Donut & Bar spending summary charts
+│       │   ├── SettingsDialog.kt       # App preferences, theme, backup, support & reset
+│       │   ├── SupportDialog.kt        # Optional donation links & GCash/MariBank QR viewer
+│       │   ├── BackupLaunchers.kt      # JSON backup/restore & CSV export launchers
+│       │   ├── DailyReviewWorker.kt    # 10:00 PM daily notification worker
+│       │   ├── UpdateManager.kt        # GitHub Releases check & atomic APK downloader
+│       │   ├── DataModels.kt           # Legacy data models (kept for reference/migration)
+│       │   └── StorageManager.kt       # Legacy SharedPreferences helper (reference)
+│       └── res/
+│           ├── drawable/
+│           │   ├── ic_launcher_foreground.png  # Adaptive launcher icon foreground
+│           │   ├── qr_gcash.jpg                # GCash InstaPay donation QR
+│           │   └── qr_maribank.jpg             # MariBank InstaPay donation QR
+│           ├── mipmap-anydpi-v26/
+│           │   ├── ic_launcher.xml             # Adaptive icon config
+│           │   └── ic_launcher_round.xml       # Round adaptive icon config
+│           ├── values/
+│           │   ├── ic_launcher_background.xml  # Adaptive icon background color
+│           │   └── themes.xml                  # Splash & Material 3 app theme
+│           └── xml/
+│               └── file_paths.xml              # FileProvider cache path for APK/QR sharing
+├── build.gradle.kts                # Root Gradle plugins
+├── gradle.properties               # Gradle & JVM settings
+├── settings.gradle.kts             # Project module & repository configuration
+├── LICENSE                         # GNU GPL v3.0 license
+└── README.md
 ```
 
-## Building Locally
+## Building from Source
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/drexkie/Expenses-Tracker.git
-   cd Expenses-Tracker
-   ```
-2. Open in **Android Studio** (JDK 17, Android SDK 35) or run:
-   ```bash
-   gradle assembleDebug
-   ```
-3. *(Optional)* For signed local release builds, create a `keystore.properties` file in the project root (do **not** commit it):
-   ```properties
-   storeFile=app/release.jks
-   storePassword=YOUR_STORE_PASSWORD
-   keyAlias=YOUR_KEY_ALIAS
-   keyPassword=YOUR_KEY_PASSWORD
-   ```
-   Then run `gradle assembleRelease`.
+```bash
+git clone https://github.com/drexkie/Expenses-Tracker.git
+cd Expenses-Tracker
+gradle assembleDebug
+```
 
-## Automated CI Releases (GitHub Actions)
+Automated signed release APKs are built via GitHub Actions (`.github/workflows/build.yml`) using repository secrets: `KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, and `SIGNING_KEY_PASSWORD`.
 
-Every push to `main` (or manual workflow run) optimizes adaptive launcher icons, increments `versionName` (`v1.0.x`) and `versionCode`, builds a shrunk & signed release APK, pushes the Git tag, and publishes `Expense-Tracker.apk` to GitHub Releases.
+## Support Development
 
-Required repository secrets (**Settings → Secrets and variables → Actions**):
+Expense Tracker is 100% free with no locked features. Optional donations help cover the **Google Play Store** registration fee and future updates—thank you!
 
-| Secret | Description |
-| --- | --- |
-| `KEYSTORE_BASE64` | Base64-encoded `.jks` release keystore |
-| `SIGNING_STORE_PASSWORD` | Keystore password |
-| `SIGNING_KEY_ALIAS` | Signing key alias |
-| `SIGNING_KEY_PASSWORD` | Signing key password |
+- **Ko-fi:** https://ko-fi.com/drexsouiey
+- **Buy Me a Coffee:** https://buymeacoffee.com/drexsouiey
+- **PayPal:** https://www.paypal.me/AndrexJudeJDagolsapo
 
-> The workflow refuses to publish if a signed `app-release.apk` is not produced.
+<details>
+<summary><strong>Philippines QR Codes (GCash / MariBank — InstaPay)</strong></summary>
 
-## Data Privacy
+<br>
 
-All financial logs and settings are stored **locally on your device**. Network access is used solely to check GitHub Releases for app updates and release notes.
+| GCash | MariBank |
+| :---: | :---: |
+| <img src="app/src/main/res/drawable/qr_gcash.jpg" alt="GCash InstaPay QR code" width="220"> | <img src="app/src/main/res/drawable/qr_maribank.jpg" alt="MariBank InstaPay QR code" width="220"> |
+
+</details>
+
+## Frequently Asked Questions
+
+**Does this expense tracker work offline?**
+Yes. All entries are stored locally on your device using Android's Room (SQLite) database. Internet is only used if you manually check for updates or open a support link.
+
+**Is it safe and private?**
+Yes. There are no accounts, ads, or analytics trackers. You can export your data anytime to JSON or CSV.
+
+**Why does Android warn me when installing the APK?**
+Because the app is currently distributed directly from GitHub Releases while funding its upcoming Google Play Store release. Every release APK is built automatically from this public source code via GitHub Actions.
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](LICENSE) file for details.
