@@ -92,7 +92,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
                         onClick = {
                             activeQr = QrOption(
                                 title = "GCash QR",
-                                fileSlug = "moxie-ledger-gcash-qr.png"
+                                fileSlug = "moxie-ledger-gcash-qr.png",
                                 resId = R.drawable.qr_gcash,
                                 hint = "Scan or save to upload inside GCash / any InstaPay app."
                             )
