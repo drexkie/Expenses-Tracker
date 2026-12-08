@@ -48,6 +48,7 @@ internal fun SettingsDialog(
     var isChecking by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    var showSupportDialog by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -168,20 +169,11 @@ internal fun SettingsDialog(
                 if (isDownloading) {
                     val pct = downloadProgress
                     if (pct != null) {
-                        LinearProgressIndicator(
-                            progress = { pct },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Downloading update... ${(pct * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
+                        Text("Downloading update... ${(pct * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(
-                            text = "Downloading update...",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        Text("Downloading update...", style = MaterialTheme.typography.labelSmall)
                     }
                 }
 
@@ -201,9 +193,7 @@ internal fun SettingsDialog(
                                 val res = UpdateManager.downloadAndInstallApk(
                                     context = context,
                                     apkUrl = update.releaseUrl,
-                                    onProgress = { p ->
-                                        downloadProgress = if (p < 0f) null else p
-                                    }
+                                    onProgress = { p -> downloadProgress = if (p < 0f) null else p }
                                 )
                                 isDownloading = false
                                 res.onSuccess {
@@ -219,14 +209,25 @@ internal fun SettingsDialog(
                     }
                     TextButton(
                         enabled = !isDownloading,
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))
-                            context.startActivity(intent)
-                        },
+                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Open Download in Browser Instead")
                     }
+                }
+
+                HorizontalDivider()
+                Text("Support Development", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Optional tips help support the Google Play Store release.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                FilledTonalButton(
+                    enabled = !isDownloading,
+                    onClick = { showSupportDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Donate / Support App")
                 }
 
                 HorizontalDivider()
@@ -255,4 +256,8 @@ internal fun SettingsDialog(
             TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") }
         }
     )
+
+    if (showSupportDialog) {
+        SupportDialog(onDismiss = { showSupportDialog = false })
+    }
 }
