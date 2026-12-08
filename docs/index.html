@@ -4,16 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Expense Tracker — Free Offline Android Budget App (₱) | APK</title>
-  <meta name="description" content="Free, open-source, offline-first Android expense tracker and daily budget app for Philippine Pesos (₱). Auto-categorizes English and Filipino expenses with charts, JSON/CSV backups, and no ads.">
+  <meta name="description" content="Free, open-source, offline-first Android expense tracker and daily budget app for Philippine Pesos (₱). Auto-categorizes English and Filipino expenses with Donut, Pie &amp; Bar charts, JSON/CSV backups, and no ads.">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#0B1116">
   <link rel="canonical" href="https://drexkie.github.io/Expenses-Tracker/">
   <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/drexkie/Expenses-Tracker/main/app/src/main/res/drawable/ic_launcher_foreground.png">
-  <!-- Paste Google Search Console verification tag here later if needed -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Expense Tracker">
   <meta property="og:title" content="Expense Tracker — Free Offline Android Budget App (₱)">
-  <meta property="og:description" content="Track daily cash flow in Philippine Pesos (₱) offline with smart English & Filipino auto-categorization, charts, backups, and zero ads.">
+  <meta property="og:description" content="Track daily cash flow in Philippine Pesos (₱) offline with smart English &amp; Filipino auto-categorization, Donut/Pie/Bar charts, backups, and zero ads.">
   <meta property="og:url" content="https://drexkie.github.io/Expenses-Tracker/">
   <meta property="og:image" content="https://raw.githubusercontent.com/drexkie/Expenses-Tracker/main/app/src/main/res/drawable/ic_launcher_foreground.png">
   <meta name="twitter:card" content="summary">
@@ -29,9 +28,14 @@
         "name": "Expense Tracker",
         "operatingSystem": "Android 8.0+",
         "applicationCategory": "FinanceApplication",
-        "description": "Free, open-source, offline-first Android expense tracker and budget app in Philippine Peso (₱) with English & Filipino keyword auto-categorization, charts, and CSV/JSON backup.",
+        "description": "Free, open-source, offline-first Android expense tracker and budget app in Philippine Peso (₱) with English & Filipino keyword auto-categorization, Donut/Pie/Bar charts, and CSV/JSON backup.",
         "url": "https://drexkie.github.io/Expenses-Tracker/",
         "downloadUrl": "https://github.com/drexkie/Expenses-Tracker/releases/latest/download/Expense-Tracker.apk",
+        "screenshot": [
+          "https://drexkie.github.io/Expenses-Tracker/screenshots/home.jpg",
+          "https://drexkie.github.io/Expenses-Tracker/screenshots/charts.jpg",
+          "https://drexkie.github.io/Expenses-Tracker/screenshots/settings.jpg"
+        ],
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "PHP" }
       },
@@ -92,14 +96,23 @@
       font-weight: 600; text-decoration: none; font-size: 0.96rem;
       border: 1px solid var(--border); color: var(--text); background: var(--surface);
     }
-    .btn-primary {
-      background: var(--accent); color: #05201d; border-color: var(--accent-hi);
-    }
+    .btn-primary { background: var(--accent); color: #05201d; border-color: var(--accent-hi); }
     .btn-primary:hover { background: var(--accent-hi); }
     .btn:hover { border-color: var(--accent); }
     .meta { color: var(--muted); font-size: 0.88rem; }
     section { padding: 40px 0; border-bottom: 1px solid var(--border); }
     h2 { font-size: 1.45rem; margin-bottom: 16px; }
+    .shots {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px;
+    }
+    .shots figure {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 10px; text-align: center;
+    }
+    .shots img {
+      width: 100%; height: auto; border-radius: 10px; display: block;
+    }
+    .shots figcaption { color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
     .grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;
     }
@@ -134,7 +147,7 @@
       <img class="app-icon" src="https://raw.githubusercontent.com/drexkie/Expenses-Tracker/main/app/src/main/res/drawable/ic_launcher_foreground.png" alt="Expense Tracker Android app icon" width="84" height="84">
       <p class="eyebrow">Open-Source · Offline-First · No Ads</p>
       <h1>Expense Tracker for Android (₱)</h1>
-      <p class="lead">A fast, lightweight daily expense tracker and budget app built for Philippine Pesos (₱). Auto-categorizes English &amp; Filipino entries, shows spending charts, and keeps 100% of your data privately on your phone.</p>
+      <p class="lead">A fast, lightweight daily expense tracker and budget app built for Philippine Pesos (₱). Auto-categorizes English &amp; Filipino entries, shows Donut, Pie &amp; Bar charts, and keeps 100% of your data privately on your phone.</p>
       <div class="actions">
         <a class="btn btn-primary" href="https://github.com/drexkie/Expenses-Tracker/releases/latest/download/Expense-Tracker.apk">Download Latest APK (~2 MB)</a>
         <a class="btn" href="https://github.com/drexkie/Expenses-Tracker/releases/latest">Release Notes</a>
@@ -146,19 +159,37 @@
 
   <main class="wrap">
     <section>
+      <h2>Screenshots</h2>
+      <div class="shots">
+        <figure>
+          <img src="screenshots/home.jpg" alt="Expense Tracker home screen showing balance, net period totals, and logs" loading="lazy">
+          <figcaption>Home Screen &amp; Net Totals</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/charts.jpg" alt="Expense Tracker donut, pie, and bar spending summary charts" loading="lazy">
+          <figcaption>Donut, Pie &amp; Bar Charts</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/settings.jpg" alt="Expense Tracker settings, backup, export, and support options" loading="lazy">
+          <figcaption>Settings, Backup &amp; Export</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
       <h2>Key Features</h2>
       <div class="grid">
         <article class="card">
-          <h3>Live Balance &amp; Period Totals</h3>
-          <p>Log daily expenses and cash-ins with instant totals for Today, This Week (Monday start), and This Month.</p>
+          <h3>Live Balance &amp; Net Totals</h3>
+          <p>Log daily expenses and cash-ins with color-coded net totals for Today, This Week (Monday start), and This Month.</p>
         </article>
         <article class="card">
           <h3>English &amp; Filipino Auto-Category</h3>
           <p>Automatically classifies Food, Fare, Bills, Shopping, Load, and Others using whole-word keywords and your custom rules.</p>
         </article>
         <article class="card">
-          <h3>Donut &amp; Bar Charts</h3>
-          <p>Switch between interactive category breakdowns with Cash In, Spent, and Net flow summaries.</p>
+          <h3>Donut, Pie &amp; Bar Charts</h3>
+          <p>Switch between interactive category breakdowns (with Cash In preview) plus Cash In, Spent, and Net flow summaries.</p>
         </article>
         <article class="card">
           <h3>Search, Filters &amp; Date Picker</h3>
@@ -236,4 +267,4 @@
     </div>
   </footer>
 </body>
-  </html>
+</html>
