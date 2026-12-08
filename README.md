@@ -11,7 +11,7 @@
 
 ## Download & Install (APK)
 
-1. Go to the **[Latest Release](https://github.com/drexkie/Expenses-Tracker/releases/latest)** page and download **`Expense-Tracker.apk`** (~2 MB).
+1. Go to the **[Latest Release](https://github.com/drexkie/Expenses-Tracker/releases/latest)** page and download **`Moxie-Ledger.apk`** (~2 MB).
 2. Open the downloaded file on your Android phone (enable *Install unknown apps* if prompted).
 3. Future updates can be installed directly inside the app via **Settings → Check for Updates**.
 
