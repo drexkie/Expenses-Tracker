@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 private val DATE_KEY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 private val MONTH_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
@@ -43,7 +44,13 @@ private val KEYWORD_PATTERNS: List<Pair<String, List<Regex>>> = listOf(
     cat to words.map { kw -> Regex("\\b${Regex.escape(kw)}\\b") }
 }
 
-internal fun nextPositiveId(): Long = (System.nanoTime() and Long.MAX_VALUE).coerceAtLeast(1L)
+private val idSequence = AtomicLong(0L)
+
+internal fun nextPositiveId(): Long = idSequence.updateAndGet { prev ->
+    val candidate = (System.currentTimeMillis().coerceAtLeast(1L) * 1_000L) and Long.MAX_VALUE
+    val next = if (candidate > prev) candidate else prev + 1L
+    next.coerceAtLeast(1L)
+}
 
 internal fun detectCategory(title: String, customRules: Map<String, String>): String? {
     val clean = title.trim().lowercase(Locale.US)
@@ -104,12 +111,11 @@ internal fun buildMissedDailyDeductions(
     val daysElapsed = ChronoUnit.DAYS.between(lastDate, today).coerceIn(0L, 365L)
     if (daysElapsed <= 0L) return 0.0 to emptyList()
 
-    val baseId = nextPositiveId()
     val nowMillis = System.currentTimeMillis()
     val missedEntries = (daysElapsed downTo 1L).map { offset ->
         val entryDate = lastDate.plusDays(offset)
         val ts = if (offset == daysElapsed) nowMillis else entryDate.atStartOfDay(zone).toInstant().toEpochMilli()
-        ExpenseLog(baseId + offset, "Daily Auto-Deduction", dailyDeduction, "Bills", ts, isIncome = false)
+        ExpenseLog(nextPositiveId(), "Daily Auto-Deduction", dailyDeduction, "Bills", ts, isIncome = false)
     }
     return (dailyDeduction * daysElapsed) to missedEntries
 }
@@ -236,7 +242,7 @@ internal fun computeCategoryTotals(expenses: List<ExpenseLog>): List<Pair<String
     val sums = LinkedHashMap<String, Double>()
     expenses.forEach { entry ->
         if (!entry.isIncome && entry.amount > 0.0) {
-            val cat = entry.category.ifBlank { "Others" }
+            val cat = sanitizeCategory(entry.category)
             sums[cat] = (sums[cat] ?: 0.0) + entry.amount
         }
     }
