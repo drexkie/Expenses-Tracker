@@ -10,6 +10,7 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 internal object LedgerMaintenance {
+
     val ledgerMutex = Mutex()
 
     suspend fun ensureSeededMetaLocked(
@@ -25,6 +26,7 @@ internal object LedgerMaintenance {
         }
         val existing = metaDao.getMetaBlocking()
         if (existing != null && existing.seededFromPrefs) return existing
+
         val seeded = LedgerMetaEntity(
             id = 1,
             totalBalance = readSafeDouble(prefs, KEY_BALANCE, 0.0),
@@ -68,16 +70,16 @@ internal object LedgerMaintenance {
             val billEntries = mutableListOf<ExpenseLog>()
             val updatedBills = mutableListOf<RecurringBillEntity>()
             var billTotal = 0.0
-            var baseId = nextPositiveId() + 10_000L
 
             for (bill in dueBills) {
                 val model = bill.toModel()
+                if (!model.amount.isFinite() || model.amount <= 0.0) continue
                 var nextDay = model.nextDueEpochDay
                 var count = 0
                 while (nextDay <= todayEpoch && count < 365) {
                     val ts = if (nextDay == todayEpoch) nowMillis
                     else LocalDate.ofEpochDay(nextDay).atStartOfDay(zone).toInstant().toEpochMilli()
-                    billEntries.add(ExpenseLog(baseId++, model.title, model.amount, model.category, ts, isIncome = false))
+                    billEntries.add(ExpenseLog(nextPositiveId(), model.title, model.amount, model.category, ts, isIncome = false))
                     billTotal += model.amount
                     nextDay = advanceDueEpochDay(nextDay, model.frequency)
                     count++
