@@ -74,7 +74,7 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
         )
 
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("10:00 PM Daily Money Review")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
@@ -82,7 +82,7 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
             .setAutoCancel(true)
             .build()
 
-        manager.notify(1001, notification)
+        runCatching { manager.notify(1001, notification) }
         return Result.success()
     }
 
@@ -104,7 +104,7 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 "Daily10PMReview",
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 workRequest
             )
         }
