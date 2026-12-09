@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -29,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -83,6 +85,7 @@ private fun ExpenseTrackerApp(
     vm: ExpenseViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = context as? LifecycleOwner
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -114,14 +117,19 @@ private fun ExpenseTrackerApp(
         onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
-    LaunchedEffect(pendingLaunchAction) {
+    LaunchedEffect(pendingLaunchAction, showWhatsNewDialog, showTutorialDialog) {
+        if (pendingLaunchAction == null || showWhatsNewDialog || showTutorialDialog) return@LaunchedEffect
         when (pendingLaunchAction) {
             ACTION_ADD_CASH -> {
                 showCashDialog = true
                 onConsumeLaunchAction()
             }
             ACTION_ADD_EXPENSE -> {
-                runCatching { itemFocusRequester.requestFocus() }
+                delay(120)
+                runCatching {
+                    itemFocusRequester.requestFocus()
+                    keyboardController?.show()
+                }
                 onConsumeLaunchAction()
             }
         }
@@ -186,7 +194,10 @@ private fun ExpenseTrackerApp(
                     monthSpent = ui.monthSpent,
                     categoryBudgets = ui.categoryBudgets,
                     categorySpentThisMonth = ui.categorySpentThisMonth,
-                    onOpenBudgets = { showBudgetsDialog = true }
+                    dailyDeduction = ui.dailyDeduction,
+                    activeBillsCount = ui.recurringBills.count { it.enabled },
+                    onOpenBudgets = { showBudgetsDialog = true },
+                    onOpenBills = { showBillsDialog = true }
                 )
                 QuickEntryRow(
                     itemTitle = vm.itemTitle,
@@ -219,7 +230,7 @@ private fun ExpenseTrackerApp(
                     onSelectMonth = vm::onSelectMonthKey
                 )
                 ui.activeBannerInfo?.let { (label, totals) ->
-                    ActiveFilterBanner(label = label, totals = totals, onClear = vm::clearDateAndMonthFilters)
+                    ActiveFilterBanner(label = label, totals = totals, onClear = vm::clearAllFilters)
                 }
                 CategoryFilterRow(selectedFilter = ui.selectedFilter, onSelectFilter = vm::onSelectFilter)
                 ExpenseLogsList(
@@ -334,7 +345,7 @@ private fun ExpenseTrackerApp(
                 onRestoreJson = { showSettingsDialog = false; backupActions.launchRestoreJson() },
                 onExportCsv = { showSettingsDialog = false; backupActions.launchExportCsv() },
                 onImportCsv = { showSettingsDialog = false; backupActions.launchImportCsv() },
-                onShareLogs = { shareExpenseLogs(context, ui.totalBalance, ui.expenses) },
+                onShareLogs = { shareExpenseLogs(context, ui.totalBalance, ui.filteredExpenses, ui.activeBannerInfo?.first) },
                 onCheckUpdate = { onResult ->
                     scope.launch {
                         UpdateManager.checkForUpdate(VERSION_TAG)
