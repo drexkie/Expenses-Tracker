@@ -1,5 +1,6 @@
 package com.andrex.expensetracker
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,15 +8,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import java.util.Locale
 
 @Composable
@@ -96,23 +100,39 @@ internal fun CategoryBudgetsDialog(
 @Composable
 internal fun RecurringBillsDialog(
     bills: List<RecurringBill>,
-    onAddBill: (String, Double, String, RecurringFrequency) -> Unit,
+    onAddBill: (String, Double, String, RecurringFrequency, Long) -> Unit,
+    onUpdateBill: (RecurringBill) -> Unit,
     onToggleBill: (RecurringBill, Boolean) -> Unit,
     onDeleteBill: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var editingEnabled by remember { mutableStateOf(true) }
     var titleInput by remember { mutableStateOf("") }
     var amountInput by remember { mutableStateOf("") }
     var categoryInput by remember { mutableStateOf("Bills") }
     var freqInput by remember { mutableStateOf(RecurringFrequency.MONTHLY) }
+    var dueEpochDay by remember { mutableLongStateOf(advanceDueEpochDay(LocalDate.now().toEpochDay(), RecurringFrequency.MONTHLY)) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun resetForm() {
+        editingId = null
+        editingEnabled = true
+        titleInput = ""
+        amountInput = ""
+        categoryInput = "Bills"
+        freqInput = RecurringFrequency.MONTHLY
+        dueEpochDay = advanceDueEpochDay(LocalDate.now().toEpochDay(), RecurringFrequency.MONTHLY)
+        errorMsg = null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Recurring Bills & Expenses") },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
@@ -130,30 +150,59 @@ internal fun RecurringBillsDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RecurringFrequency.entries.forEach { freq ->
-                        FilterChip(selected = freqInput == freq, onClick = { freqInput = freq }, label = { Text(freq.label) }, modifier = Modifier.weight(1f))
+                        FilterChip(
+                            selected = freqInput == freq,
+                            onClick = {
+                                freqInput = freq
+                                if (editingId == null) dueEpochDay = advanceDueEpochDay(LocalDate.now().toEpochDay(), freq)
+                            },
+                            label = { Text(freq.label) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
+                OutlinedButton(
+                    onClick = {
+                        val cur = LocalDate.ofEpochDay(dueEpochDay)
+                        DatePickerDialog(
+                            context,
+                            { _, y, m, d -> dueEpochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
+                            cur.year, cur.monthValue - 1, cur.dayOfMonth
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Next Due Date: ${formatEpochDay(dueEpochDay)}") }
+
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CATEGORIES.forEach { cat ->
                         FilterChip(selected = categoryInput == cat, onClick = { categoryInput = cat }, label = { Text(cat) })
                     }
                 }
                 if (errorMsg != null) Text(errorMsg!!, color = RedExpense, style = MaterialTheme.typography.labelSmall)
-                Button(
-                    onClick = {
-                        val amt = amountInput.toDoubleOrNull()
-                        when {
-                            titleInput.trim().isEmpty() -> errorMsg = "Enter a bill name."
-                            amt == null || amt <= 0.0 -> errorMsg = "Enter a valid amount."
-                            else -> {
-                                onAddBill(titleInput.trim(), amt, categoryInput, freqInput)
-                                titleInput = ""
-                                amountInput = ""
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val amt = amountInput.toDoubleOrNull()
+                            when {
+                                titleInput.trim().isEmpty() -> errorMsg = "Enter a bill name."
+                                amt == null || amt <= 0.0 -> errorMsg = "Enter a valid amount."
+                                else -> {
+                                    val id = editingId
+                                    if (id != null) {
+                                        onUpdateBill(RecurringBill(id, titleInput.trim(), amt, categoryInput, freqInput, dueEpochDay, editingEnabled))
+                                    } else {
+                                        onAddBill(titleInput.trim(), amt, categoryInput, freqInput, dueEpochDay)
+                                    }
+                                    resetForm()
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Add Recurring Bill") }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (editingId != null) "Save Bill" else "Add Recurring Bill") }
+                    if (editingId != null) {
+                        OutlinedButton(onClick = { resetForm() }) { Text("Cancel") }
+                    }
+                }
 
                 HorizontalDivider()
                 if (bills.isEmpty()) {
@@ -166,14 +215,27 @@ internal fun RecurringBillsDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(bill.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${bill.title} [${bill.category}]", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${bill.frequency.label} • ₱${String.format(Locale.US, "%,.2f", bill.amount)} • Next: ${formatEpochDay(bill.nextDueEpochDay)}",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        editingId = bill.id
+                                        editingEnabled = bill.enabled
+                                        titleInput = bill.title
+                                        amountInput = String.format(Locale.US, "%.2f", bill.amount)
+                                        categoryInput = bill.category
+                                        freqInput = bill.frequency
+                                        dueEpochDay = bill.nextDueEpochDay
+                                        errorMsg = null
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) { Icon(Icons.Default.Edit, contentDescription = "Edit Bill") }
                                 Switch(checked = bill.enabled, onCheckedChange = { onToggleBill(bill, it) })
-                                IconButton(onClick = { onDeleteBill(bill.id) }) {
+                                IconButton(onClick = { if (editingId == bill.id) resetForm(); onDeleteBill(bill.id) }, modifier = Modifier.size(32.dp)) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete Bill", tint = RedExpense)
                                 }
                             }
