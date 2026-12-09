@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -18,12 +19,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 
-private val JSON_MIME_TYPES = arrayOf("application/json")
-private val CSV_MIME_TYPES = arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
+private const val MAX_INLINE_SHARE_CHARS = 60_000
+private val JSON_MIME_TYPES = arrayOf("application/json", "text/plain", "application/octet-stream")
+private val CSV_MIME_TYPES = arrayOf("text/csv", "text/comma-separated-values", "application/csv", "application/vnd.ms-excel", "text/plain", "application/octet-stream")
 private val INITIAL_BACKUPS_URI: Uri = Uri.parse(
     "content://com.android.externalstorage.documents/document/primary%3ADownload%2FMoxieLedger"
 )
@@ -273,14 +276,49 @@ private fun formatFileSize(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
 }
 
-internal fun shareExpenseLogs(context: Context, totalBalance: Double, expenses: List<ExpenseLog>) {
+internal fun shareExpenseLogs(
+    context: Context,
+    totalBalance: Double,
+    expenses: List<ExpenseLog>,
+    filterLabel: String? = null
+) {
+    val header = buildString {
+        append("Balance: ₱").append(String.format(Locale.US, "%,.2f", totalBalance))
+        if (!filterLabel.isNullOrBlank()) append(" | ").append(filterLabel)
+        append(" (${expenses.size} logs)")
+    }
     val summary = expenses.joinToString("\n") {
         val sign = if (it.isIncome) "+₱" else "-₱"
         "${formatDate(it.timestamp)} | [${it.category}] ${it.title}: $sign${String.format(Locale.US, "%.2f", it.amount)}"
-    }.ifEmpty { "No expense logs." }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, "Balance: ₱${String.format(Locale.US, "%.2f", totalBalance)}\n\n$summary")
+    }.ifEmpty { "No matching logs." }
+    val fullText = "$header\n\n$summary"
+
+    val intent = if (fullText.length > MAX_INLINE_SHARE_CHARS) {
+        val shareUri = runCatching {
+            val dir = File(context.cacheDir, "shared_logs").apply { mkdirs() }
+            val outFile = File(dir, "moxie-ledger-logs.txt")
+            outFile.writeText(fullText)
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        }.getOrNull()
+        if (shareUri != null) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Moxie Ledger Logs")
+                putExtra(Intent.EXTRA_TEXT, "$header (attached as moxie-ledger-logs.txt)")
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, fullText.take(MAX_INLINE_SHARE_CHARS) + "\n... (truncated)")
+            }
+        }
+    } else {
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, fullText)
+        }
     }
     runCatching { context.startActivity(Intent.createChooser(intent, "Share Logs")) }
 }
