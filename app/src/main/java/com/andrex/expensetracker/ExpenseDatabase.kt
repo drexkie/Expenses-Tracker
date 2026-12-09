@@ -80,6 +80,9 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses ORDER BY timestamp DESC, id DESC")
     fun getAllBlocking(): List<ExpenseEntity>
 
+    @Query("SELECT * FROM expenses WHERE id = :id LIMIT 1")
+    fun getByIdBlocking(id: Long): ExpenseEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: ExpenseEntity)
 
@@ -93,7 +96,7 @@ interface ExpenseDao {
     suspend fun update(item: ExpenseEntity)
 
     @Query("DELETE FROM expenses WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    suspend fun deleteById(id: Long): Int
 
     @Query("DELETE FROM expenses")
     suspend fun deleteAll()
