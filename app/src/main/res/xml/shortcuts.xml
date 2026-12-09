@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_expense"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/shortcut_add_expense"
+        android:shortcutLongLabel="@string/shortcut_add_expense">
+        <intent
+            android:action="com.andrex.expensetracker.ACTION_ADD_EXPENSE"
+            android:targetPackage="com.andrex.expensetracker"
+            android:targetClass="com.andrex.expensetracker.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="add_cash"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/shortcut_add_cash"
+        android:shortcutLongLabel="@string/shortcut_add_cash">
+        <intent
+            android:action="com.andrex.expensetracker.ACTION_ADD_CASH"
+            android:targetPackage="com.andrex.expensetracker"
+            android:targetClass="com.andrex.expensetracker.MainActivity" />
+    </shortcut>
+</shortcuts>
