@@ -3,6 +3,7 @@ package com.andrex.expensetracker
 import android.app.DatePickerDialog
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Locale
 
@@ -23,10 +25,14 @@ import java.util.Locale
 internal fun SettingsDialog(
     isDarkMode: Boolean,
     dailyDeduction: Double,
+    monthlyBudget: Double,
+    customRulesCount: Int,
     selectedDateKey: String?,
     expenses: List<ExpenseLog>,
     onToggleDarkMode: (Boolean) -> Unit,
     onSaveDailyDeduction: (Double) -> Unit,
+    onSaveMonthlyBudget: (Double) -> Unit,
+    onOpenCustomRules: () -> Unit,
     onSelectDateKey: (String?) -> Unit,
     onOpenTutorial: () -> Unit,
     onShowWhatsNew: () -> Unit,
@@ -42,6 +48,9 @@ internal fun SettingsDialog(
     val scope = rememberCoroutineScope()
     var dailyInput by remember {
         mutableStateOf(if (dailyDeduction == 0.0) "" else String.format(Locale.US, "%.2f", dailyDeduction))
+    }
+    var budgetInput by remember {
+        mutableStateOf(if (monthlyBudget == 0.0) "" else String.format(Locale.US, "%.2f", monthlyBudget))
     }
     var updateStatus by remember { mutableStateOf("") }
     var availableUpdate by remember { mutableStateOf<UpdateResult.Available?>(null) }
@@ -68,73 +77,89 @@ internal fun SettingsDialog(
                     Switch(checked = isDarkMode, onCheckedChange = onToggleDarkMode)
                 }
 
-                Text("Daily Auto-Deduction (₱)")
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Text("Monthly Spending Budget (₱)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = dailyInput,
+                        value = budgetInput,
                         onValueChange = { raw ->
-                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                                dailyInput = raw
-                            }
+                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) budgetInput = raw
                         },
                         label = { Text("0.00 = Off") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(onClick = { onSaveDailyDeduction(dailyInput.toDoubleOrNull() ?: 0.0) }) {
-                        Text("Save")
-                    }
+                    Button(onClick = {
+                        onSaveMonthlyBudget(budgetInput.toDoubleOrNull() ?: 0.0)
+                        Toast.makeText(context, "Monthly budget saved.", Toast.LENGTH_SHORT).show()
+                    }) { Text("Save") }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        val cal = Calendar.getInstance()
-                        DatePickerDialog(
-                            context,
-                            { _, y, m, d ->
-                                onSelectDateKey(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
-                                onDismiss()
-                            },
-                            cal.get(Calendar.YEAR),
-                            cal.get(Calendar.MONTH),
-                            cal.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(selectedDateKey?.let { "Filter Date: ${formatDisplayDateKey(it)}" } ?: "Filter Logs by Exact Date")
+                Text("Daily Auto-Deduction (₱)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = dailyInput,
+                        onValueChange = { raw ->
+                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) dailyInput = raw
+                        },
+                        label = { Text("0.00 = Off") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        onSaveDailyDeduction(dailyInput.toDoubleOrNull() ?: 0.0)
+                        Toast.makeText(context, "Daily deduction saved.", Toast.LENGTH_SHORT).show()
+                    }) { Text("Save") }
+                }
+
+                OutlinedButton(onClick = onOpenCustomRules, modifier = Modifier.fillMaxWidth()) {
+                    Text("Manage Saved Keywords ($customRulesCount)")
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onOpenTutorial, modifier = Modifier.weight(1f)) {
-                        Text("Tutorial")
+                    OutlinedButton(
+                        onClick = {
+                            val cal = Calendar.getInstance()
+                            selectedDateKey?.let { key ->
+                                runCatching { LocalDate.parse(key) }.getOrNull()?.let { d ->
+                                    cal.set(d.year, d.monthValue - 1, d.dayOfMonth)
+                                }
+                            }
+                            DatePickerDialog(
+                                context,
+                                { _, y, m, d ->
+                                    onSelectDateKey(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+                                    onDismiss()
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(selectedDateKey?.let { "Date: ${formatDisplayDateKey(it)}" } ?: "Filter by Exact Date")
                     }
-                    OutlinedButton(onClick = onShowWhatsNew, modifier = Modifier.weight(1f)) {
-                        Text("What's New")
+                    if (selectedDateKey != null) {
+                        TextButton(onClick = { onSelectDateKey(null) }) { Text("Clear") }
                     }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onOpenTutorial, modifier = Modifier.weight(1f)) { Text("Tutorial") }
+                    OutlinedButton(onClick = onShowWhatsNew, modifier = Modifier.weight(1f)) { Text("What's New") }
                 }
 
                 HorizontalDivider()
                 Text("Backup & Export (${expenses.size} logs)", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onBackupJson, modifier = Modifier.weight(1f)) {
-                        Text("Backup JSON")
-                    }
-                    OutlinedButton(onClick = onRestoreJson, modifier = Modifier.weight(1f)) {
-                        Text("Restore JSON")
-                    }
+                    OutlinedButton(onClick = onBackupJson, modifier = Modifier.weight(1f)) { Text("Backup JSON") }
+                    OutlinedButton(onClick = onRestoreJson, modifier = Modifier.weight(1f)) { Text("Restore JSON") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onExportCsv, modifier = Modifier.weight(1f)) {
-                        Text("Export CSV")
-                    }
-                    OutlinedButton(onClick = onShareLogs, modifier = Modifier.weight(1f)) {
-                        Text("Share Text")
-                    }
+                    OutlinedButton(onClick = onExportCsv, modifier = Modifier.weight(1f)) { Text("Export CSV") }
+                    OutlinedButton(onClick = onShareLogs, modifier = Modifier.weight(1f)) { Text("Share Text") }
                 }
 
                 HorizontalDivider()
@@ -158,13 +183,9 @@ internal fun SettingsDialog(
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (isChecking) "Checking..." else "Check for Updates")
-                }
+                ) { Text(if (isChecking) "Checking..." else "Check for Updates") }
 
-                if (updateStatus.isNotEmpty()) {
-                    Text(updateStatus, style = MaterialTheme.typography.bodySmall)
-                }
+                if (updateStatus.isNotEmpty()) Text(updateStatus, style = MaterialTheme.typography.bodySmall)
 
                 if (isDownloading) {
                     val pct = downloadProgress
@@ -192,7 +213,7 @@ internal fun SettingsDialog(
                             scope.launch {
                                 val res = UpdateManager.downloadAndInstallApk(
                                     context = context,
-                                    apkUrl = update.releaseUrl,
+                                    apkUrl = update.apkUrl,
                                     onProgress = { p -> downloadProgress = if (p < 0f) null else p }
                                 )
                                 isDownloading = false
@@ -204,38 +225,33 @@ internal fun SettingsDialog(
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (isDownloading) "Downloading..." else "Download & Install ${update.tag}")
-                    }
+                    ) { Text(if (isDownloading) "Downloading..." else "Download & Install ${update.tag}") }
+
                     TextButton(
                         enabled = !isDownloading,
-                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))) },
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_RELEASES_URL)))
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Open Download in Browser Instead")
-                    }
+                    ) { Text("Open Releases Page in Browser") }
                 }
 
                 HorizontalDivider()
                 Text("Support Development", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Optional tips help support the Google Play Store release.",
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text("Optional tips help support the Google Play Store release.", style = MaterialTheme.typography.bodySmall)
                 FilledTonalButton(
                     enabled = !isDownloading,
                     onClick = { showSupportDialog = true },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Donate / Support App")
-                }
+                ) { Text("Donate / Support App") }
 
                 HorizontalDivider()
                 Text("Reset All Data (type DELETE to unlock)", color = RedExpense)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = deleteConfirm,
                         onValueChange = { deleteConfirm = it },
@@ -243,21 +259,14 @@ internal fun SettingsDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
-                        enabled = deleteConfirm == "DELETE" && !isDownloading,
-                        onClick = onResetAll
-                    ) {
+                    Button(enabled = deleteConfirm == "DELETE" && !isDownloading, onClick = onResetAll) {
                         Text("Reset")
                     }
                 }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") }
-        }
+        confirmButton = { TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") } }
     )
 
-    if (showSupportDialog) {
-        SupportDialog(onDismiss = { showSupportDialog = false })
-    }
+    if (showSupportDialog) SupportDialog(onDismiss = { showSupportDialog = false })
 }
