@@ -3,6 +3,7 @@ package com.andrex.expensetracker
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -106,19 +107,30 @@ internal fun MonthlyTrendView(trends: List<MonthTrendPoint>, trackColor: Color) 
         val dir = if (pct > 0) "+${String.format(Locale.US, "%.1f", pct)}%" else "${String.format(Locale.US, "%.1f", pct)}%"
         "Spend vs last month: $dir (${String.format(Locale.US, "₱%,.2f", abs(thisMonth.spent - prevMonth.spent))})"
     } else {
-        "6-Month Spending Overview"
+        "6-Month Cash In vs Spending"
     }
-    val maxVal = trends.maxOfOrNull { it.spent }?.coerceAtLeast(1.0) ?: 1.0
+    val maxVal = trends.maxOfOrNull { maxOf(it.spent, it.added) }?.coerceAtLeast(1.0) ?: 1.0
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(deltaText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(GreenPositive))
+                Text("Cash In", style = MaterialTheme.typography.labelSmall)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(RedExpense))
+                Text("Spent", style = MaterialTheme.typography.labelSmall)
+            }
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().height(130.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().height(132.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             trends.forEach { point ->
-                val frac = (point.spent / maxVal).toFloat().coerceIn(0.04f, 1f)
+                val inFrac = (point.added / maxVal).toFloat().coerceIn(if (point.added > 0.0) 0.06f else 0.02f, 1f)
+                val outFrac = (point.spent / maxVal).toFloat().coerceIn(if (point.spent > 0.0) 0.06f else 0.02f, 1f)
                 Column(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -130,9 +142,19 @@ internal fun MonthlyTrendView(trends: List<MonthTrendPoint>, trackColor: Color) 
                         style = MaterialTheme.typography.labelSmall
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    Box(modifier = Modifier.fillMaxWidth(0.65f).weight(1f), contentAlignment = Alignment.BottomCenter) {
-                        Box(modifier = Modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(trackColor.copy(alpha = 0.35f)))
-                        Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(frac).clip(RoundedCornerShape(4.dp)).background(RedExpense))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(trackColor.copy(alpha = 0.25f)))
+                            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(inFrac).clip(RoundedCornerShape(3.dp)).background(GreenPositive))
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(trackColor.copy(alpha = 0.25f)))
+                            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(outFrac).clip(RoundedCornerShape(3.dp)).background(RedExpense))
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(point.label, style = MaterialTheme.typography.labelSmall)
