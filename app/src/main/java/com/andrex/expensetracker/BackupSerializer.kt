@@ -43,7 +43,7 @@ internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
 
 private fun parseExpenseArray(arr: JSONArray): List<ExpenseLog> {
     val usedIds = HashSet<Long>(arr.length())
-    val fallbackBase = System.nanoTime()
+    val fallbackBase = nextPositiveId()
     return buildList {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -218,10 +218,18 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
             val cols = parseCsvRow(lines[i])
             if (cols.size < 5) continue
             val ts = parseCsvDate(stripFormulaPrefix(cols[0]), zone) ?: continue
-            val typeRaw = stripFormulaPrefix(cols[1]).lowercase(Locale.US)
-            val rawAmt = stripFormulaPrefix(cols[4]).replace(",", "").toDoubleOrNull() ?: continue
+            val typeRaw = stripFormulaPrefix(cols[1]).trim().lowercase(Locale.US)
+            val rawAmt = parseCsvAmount(stripFormulaPrefix(cols[4])) ?: continue
             if (!rawAmt.isFinite() || rawAmt == 0.0 || abs(rawAmt) > MAX_AMOUNT_VALUE) continue
-            val isIncome = typeRaw.contains("income") || typeRaw.contains("cash") || typeRaw.contains("deposit") || typeRaw.contains("credit") || (typeRaw.isEmpty() && rawAmt > 0.0)
+            val explicitExpense = typeRaw.contains("expense") || typeRaw.contains("cash out") ||
+                typeRaw.contains("debit") || typeRaw.contains("withdraw") ||
+                typeRaw.contains("payment") || typeRaw.contains("sent")
+            val isIncome = !explicitExpense && (
+                typeRaw.contains("income") || typeRaw.contains("cash in") ||
+                    typeRaw == "cash" || typeRaw.contains("deposit") ||
+                    typeRaw.contains("credit") || typeRaw.contains("salary") ||
+                    (typeRaw.isEmpty() && rawAmt > 0.0)
+                )
             val absAmt = abs(rawAmt)
             val title = stripFormulaPrefix(cols[3]).trim().take(MAX_TITLE_LENGTH)
                 .ifEmpty { if (isIncome) "Cash Added" else "Imported Expense" }
@@ -235,6 +243,21 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
     }
     if (entries.isEmpty()) error("No valid expense rows found in CSV (expected Date,Type,Category,Title,Amount).")
     CsvImportPayload(fileName, entries, netDelta)
+}
+
+internal fun parseCsvAmount(raw: String): Double? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val isParenNegative = trimmed.startsWith("(") && trimmed.endsWith(")")
+    var normalized = trimmed.removePrefix("(").removeSuffix(")")
+        .replace("PHP", "", ignoreCase = true)
+        .replace("₱", "")
+        .replace("$", "")
+        .replace(",", "")
+        .replace(" ", "")
+        .trim()
+    if (isParenNegative && !normalized.startsWith("-")) normalized = "-$normalized"
+    return normalized.toDoubleOrNull()
 }
 
 private fun deterministicCsvId(seed: String): Long {
