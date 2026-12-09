@@ -20,13 +20,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 
 private val JSON_MIME_TYPES = arrayOf("application/json")
+private val CSV_MIME_TYPES = arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
 private val INITIAL_BACKUPS_URI: Uri = Uri.parse(
     "content://com.android.externalstorage.documents/document/primary%3ADownload%2FMoxieLedger"
 )
 
-private class OpenJsonInBackupsFolder : ActivityResultContracts.OpenDocument() {
+private class OpenFileInBackupsFolder : ActivityResultContracts.OpenDocument() {
     override fun createIntent(context: Context, input: Array<String>): Intent =
         super.createIntent(context, input).apply {
             putExtra(DocumentsContract.EXTRA_INITIAL_URI, INITIAL_BACKUPS_URI)
@@ -36,7 +38,8 @@ private class OpenJsonInBackupsFolder : ActivityResultContracts.OpenDocument() {
 internal class BackupActions(
     val launchBackupJson: () -> Unit,
     val launchRestoreJson: () -> Unit,
-    val launchExportCsv: () -> Unit
+    val launchExportCsv: () -> Unit,
+    val launchImportCsv: () -> Unit
 )
 
 @Composable
@@ -46,7 +49,11 @@ internal fun rememberBackupActions(
     monthlyBudget: Double,
     expenses: List<ExpenseLog>,
     customRules: Map<String, String>,
+    categoryBudgets: Map<String, Double>,
+    recurringBills: List<RecurringBill>,
+    isDarkMode: Boolean,
     onBackupParsed: (BackupPayload) -> Unit,
+    onCsvParsed: (CsvImportPayload) -> Unit,
     onMessage: (String) -> Unit
 ): BackupActions {
     val context = LocalContext.current
@@ -56,12 +63,16 @@ internal fun rememberBackupActions(
     val curBudget by rememberUpdatedState(monthlyBudget)
     val curExpenses by rememberUpdatedState(expenses)
     val curRules by rememberUpdatedState(customRules)
+    val curCatBudgets by rememberUpdatedState(categoryBudgets)
+    val curBills by rememberUpdatedState(recurringBills)
+    val curDark by rememberUpdatedState(isDarkMode)
     val curOnParsed by rememberUpdatedState(onBackupParsed)
+    val curOnCsvParsed by rememberUpdatedState(onCsvParsed)
     val curOnMessage by rememberUpdatedState(onMessage)
 
     var showBackupPicker by remember { mutableStateOf(false) }
     var savedBackups by remember { mutableStateOf<List<SavedBackupEntry>>(emptyList()) }
-    var pickerDarkMode by remember { mutableStateOf(true) }
+    var snapshots by remember { mutableStateOf<List<AutoSnapshotEntry>>(emptyList()) }
 
     fun openAndParse(uri: Uri) {
         scope.launch {
@@ -77,7 +88,7 @@ internal fun rememberBackupActions(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val payload = exportBackupJson(curBalance, curDaily, curBudget, curExpenses, curRules)
+                val payload = exportBackupJson(curBalance, curDaily, curBudget, curExpenses, curRules, curCatBudgets, curBills)
                 val savedName = BackupRepository.writeToUri(context, uri, payload)
                 BackupRepository.incrementExportCounter(context, KEY_BACKUP_JSON_COUNTER)
                 BackupRepository.rememberBackupUri(context, uri)
@@ -108,19 +119,35 @@ internal fun rememberBackupActions(
         }
     }
 
-    val restoreJsonLauncher = rememberLauncherForActivityResult(
-        contract = OpenJsonInBackupsFolder()
-    ) { uri ->
+    val restoreJsonLauncher = rememberLauncherForActivityResult(contract = OpenFileInBackupsFolder()) { uri ->
         if (uri != null) openAndParse(uri)
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(contract = OpenFileInBackupsFolder()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            BackupRepository.readAndParseCsv(context, uri)
+                .onSuccess { curOnCsvParsed(it) }
+                .onFailure { err -> curOnMessage(err.message ?: "Could not read CSV file.") }
+        }
     }
 
     if (showBackupPicker) {
         BackupPickerDialog(
-            darkMode = pickerDarkMode,
+            darkMode = curDark,
             savedBackups = savedBackups,
+            snapshots = snapshots,
             onSelectEntry = { entry ->
                 showBackupPicker = false
                 openAndParse(entry.uri)
+            },
+            onSelectSnapshot = { snap ->
+                showBackupPicker = false
+                scope.launch {
+                    BackupRepository.readAutoSnapshot(context, snap.fileName)
+                        .onSuccess { curOnParsed(it) }
+                        .onFailure { err -> curOnMessage(err.message ?: "Could not load snapshot.") }
+                }
             },
             onBrowseJson = {
                 showBackupPicker = false
@@ -130,20 +157,16 @@ internal fun rememberBackupActions(
         )
     }
 
-    return remember(legacyBackupJsonLauncher, restoreJsonLauncher, legacyExportCsvLauncher) {
+    return remember(legacyBackupJsonLauncher, restoreJsonLauncher, legacyExportCsvLauncher, importCsvLauncher) {
         BackupActions(
             launchBackupJson = {
-                val num = BackupRepository.formatExportNumber(
-                    BackupRepository.nextExportNumber(context, KEY_BACKUP_JSON_COUNTER)
-                )
+                val num = BackupRepository.formatExportNumber(BackupRepository.nextExportNumber(context, KEY_BACKUP_JSON_COUNTER))
                 val fileName = "$num-Moxie-Ledger-Backup-${LocalDate.now()}.json"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     scope.launch {
                         runCatching {
-                            val payload = exportBackupJson(curBalance, curDaily, curBudget, curExpenses, curRules)
-                            val savedName = BackupRepository.saveToBackupsFolder(
-                                context, fileName, "application/json", payload
-                            )
+                            val payload = exportBackupJson(curBalance, curDaily, curBudget, curExpenses, curRules, curCatBudgets, curBills)
+                            val savedName = BackupRepository.saveToBackupsFolder(context, fileName, "application/json", payload)
                             BackupRepository.incrementExportCounter(context, KEY_BACKUP_JSON_COUNTER)
                             savedName
                         }.onSuccess { savedName ->
@@ -158,16 +181,13 @@ internal fun rememberBackupActions(
             },
             launchRestoreJson = {
                 scope.launch {
-                    pickerDarkMode = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getBoolean(KEY_DARK_MODE, true)
                     savedBackups = BackupRepository.loadAllBackups(context)
+                    snapshots = BackupRepository.loadAutoSnapshots(context)
                     showBackupPicker = true
                 }
             },
             launchExportCsv = {
-                val num = BackupRepository.formatExportNumber(
-                    BackupRepository.nextExportNumber(context, KEY_EXPORT_CSV_COUNTER)
-                )
+                val num = BackupRepository.formatExportNumber(BackupRepository.nextExportNumber(context, KEY_EXPORT_CSV_COUNTER))
                 val fileName = "$num-Moxie-Ledger-CSV-${LocalDate.now()}.csv"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     scope.launch {
@@ -185,7 +205,8 @@ internal fun rememberBackupActions(
                 } else {
                     legacyExportCsvLauncher.launch(fileName)
                 }
-            }
+            },
+            launchImportCsv = { importCsvLauncher.launch(CSV_MIME_TYPES) }
         )
     }
 }
@@ -194,7 +215,9 @@ internal fun rememberBackupActions(
 private fun BackupPickerDialog(
     darkMode: Boolean,
     savedBackups: List<SavedBackupEntry>,
+    snapshots: List<AutoSnapshotEntry>,
     onSelectEntry: (SavedBackupEntry) -> Unit,
+    onSelectSnapshot: (AutoSnapshotEntry) -> Unit,
     onBrowseJson: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -203,30 +226,35 @@ private fun BackupPickerDialog(
             onDismissRequest = onDismiss,
             title = { Text("Moxie Ledger Backups") },
             text = {
-                if (savedBackups.isEmpty()) {
+                if (savedBackups.isEmpty() && snapshots.isEmpty()) {
                     Text(
                         "No backups found yet in $BACKUP_FOLDER_LABEL.\n\n" +
                             "Tap Browse .json and open $BACKUP_FOLDER_LABEL to restore an earlier backup."
                     )
                 } else {
                     Column(
-                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Folder: $BACKUP_FOLDER_LABEL",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        savedBackups.forEach { entry ->
-                            OutlinedCard(onClick = { onSelectEntry(entry) }, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(entry.displayName, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        text = formatFileSize(entry.sizeBytes),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                        if (savedBackups.isNotEmpty()) {
+                            Text("Folder: $BACKUP_FOLDER_LABEL", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            savedBackups.forEach { entry ->
+                                OutlinedCard(onClick = { onSelectEntry(entry) }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(entry.displayName, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(formatFileSize(entry.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        if (snapshots.isNotEmpty()) {
+                            Text("Auto-Snapshots (Before Restore/Reset)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            snapshots.forEach { snap ->
+                                OutlinedCard(onClick = { onSelectSnapshot(snap) }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(snap.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(formatFileSize(snap.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -258,22 +286,34 @@ internal fun shareExpenseLogs(context: Context, totalBalance: Double, expenses: 
 }
 
 @Composable
-internal fun RestoreConfirmDialog(
-    payload: BackupPayload,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
+internal fun RestoreConfirmDialog(payload: BackupPayload, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Restore Backup?") },
         text = {
             Text(
-                "This will replace your current data with ${payload.expenses.size} logs, " +
-                    "balance ₱${String.format(Locale.US, "%,.2f", payload.balance)}, " +
-                    "and ${payload.customRules.size} saved category rules."
+                "An auto-snapshot of your current data will be saved first. Replace with ${payload.expenses.size} logs, " +
+                    "balance ₱${String.format(Locale.US, "%,.2f", payload.balance)}, and ${payload.customRules.size} rules?"
             )
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Restore") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+internal fun CsvImportConfirmDialog(payload: CsvImportPayload, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val sign = if (payload.netBalanceDelta >= 0) "+" else "-"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import CSV Logs?") },
+        text = {
+            Text(
+                "Append ${payload.entries.size} rows from \"${payload.fileName}\" into your ledger? " +
+                    "Net balance change: ${sign}₱${String.format(Locale.US, "%,.2f", abs(payload.netBalanceDelta))}."
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Import") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
