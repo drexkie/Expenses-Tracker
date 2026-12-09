@@ -10,10 +10,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Settings
@@ -24,7 +25,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,6 +90,7 @@ private fun ExpenseTrackerApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val itemFocusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
     val ui by vm.uiState.collectAsState()
 
     var showWhatsNewDialog by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_WHATS_NEW_VER, "") != VERSION_TAG) }
@@ -125,6 +126,7 @@ private fun ExpenseTrackerApp(
                 onConsumeLaunchAction()
             }
             ACTION_ADD_EXPENSE -> {
+                listState.animateScrollToItem(1)
                 delay(120)
                 runCatching {
                     itemFocusRequester.requestFocus()
@@ -183,61 +185,69 @@ private fun ExpenseTrackerApp(
                 )
             }
         ) { innerPadding ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ExpenseLogsFeed(
+                listState = listState,
+                filteredExpenses = ui.filteredExpenses,
+                emptyMessage = ui.emptyMessage,
+                modifier = Modifier.fillMaxSize().padding(innerPadding).imePadding(),
+                onEditClick = { editingLog = it }
             ) {
-                BalanceSummaryCard(
-                    totalBalance = ui.totalBalance,
-                    periodTotals = ui.periodTotals,
-                    monthlyBudget = ui.monthlyBudget,
-                    monthSpent = ui.monthSpent,
-                    categoryBudgets = ui.categoryBudgets,
-                    categorySpentThisMonth = ui.categorySpentThisMonth,
-                    dailyDeduction = ui.dailyDeduction,
-                    activeBillsCount = ui.recurringBills.count { it.enabled },
-                    onOpenBudgets = { showBudgetsDialog = true },
-                    onOpenBills = { showBillsDialog = true }
-                )
-                QuickEntryRow(
-                    itemTitle = vm.itemTitle,
-                    itemAmount = vm.itemAmount,
-                    errorMessage = entryError,
-                    titleFocusRequester = itemFocusRequester,
-                    onTitleChange = { entryError = null; vm.onTitleChange(it) },
-                    onAmountChange = { entryError = null; vm.onAmountChange(it) },
-                    onSubmit = {
-                        val parsed = vm.itemAmount.toDoubleOrNull()
-                        val cleanTitle = vm.itemTitle.trim()
-                        when {
-                            cleanTitle.isEmpty() -> entryError = "Enter an item name."
-                            parsed == null || parsed <= 0.0 -> entryError = "Enter a valid amount greater than 0."
-                            parsed > MAX_AMOUNT_VALUE -> entryError = "Amount is too large."
-                            else -> {
-                                entryError = null
-                                val detected = detectCategory(cleanTitle, ui.customRules)
-                                if (detected != null) vm.commitExpense(cleanTitle, parsed, detected, false)
-                                else pendingExpense = cleanTitle to parsed
+                item(key = "balance_card") {
+                    BalanceSummaryCard(
+                        totalBalance = ui.totalBalance,
+                        periodTotals = ui.periodTotals,
+                        monthlyBudget = ui.monthlyBudget,
+                        monthSpent = ui.monthSpent,
+                        categoryBudgets = ui.categoryBudgets,
+                        categorySpentThisMonth = ui.categorySpentThisMonth,
+                        dailyDeduction = ui.dailyDeduction,
+                        activeBillsCount = ui.recurringBills.count { it.enabled },
+                        onOpenBudgets = { showBudgetsDialog = true },
+                        onOpenBills = { showBillsDialog = true }
+                    )
+                }
+                item(key = "quick_entry") {
+                    QuickEntryRow(
+                        itemTitle = vm.itemTitle,
+                        itemAmount = vm.itemAmount,
+                        errorMessage = entryError,
+                        titleFocusRequester = itemFocusRequester,
+                        onTitleChange = { entryError = null; vm.onTitleChange(it) },
+                        onAmountChange = { entryError = null; vm.onAmountChange(it) },
+                        onSubmit = {
+                            val parsed = vm.itemAmount.toDoubleOrNull()
+                            val cleanTitle = vm.itemTitle.trim()
+                            when {
+                                cleanTitle.isEmpty() -> entryError = "Enter an item name."
+                                parsed == null || parsed <= 0.0 -> entryError = "Enter a valid amount greater than 0."
+                                parsed > MAX_AMOUNT_VALUE -> entryError = "Amount is too large."
+                                else -> {
+                                    entryError = null
+                                    val detected = detectCategory(cleanTitle, ui.customRules)
+                                    if (detected != null) vm.commitExpense(cleanTitle, parsed, detected, false)
+                                    else pendingExpense = cleanTitle to parsed
+                                }
                             }
                         }
-                    }
-                )
-                SearchAndMonthBar(
-                    searchQuery = ui.searchQuery,
-                    onSearchChange = vm::onSearchChange,
-                    selectedMonthKey = ui.selectedMonthKey,
-                    availableMonths = ui.availableMonths,
-                    onSelectMonth = vm::onSelectMonthKey
-                )
-                ui.activeBannerInfo?.let { (label, totals) ->
-                    ActiveFilterBanner(label = label, totals = totals, onClear = vm::clearAllFilters)
+                    )
                 }
-                CategoryFilterRow(selectedFilter = ui.selectedFilter, onSelectFilter = vm::onSelectFilter)
-                ExpenseLogsList(
-                    filteredExpenses = ui.filteredExpenses,
-                    emptyMessage = ui.emptyMessage,
-                    onEditClick = { editingLog = it }
-                )
+                item(key = "search_bar") {
+                    SearchAndMonthBar(
+                        searchQuery = ui.searchQuery,
+                        onSearchChange = vm::onSearchChange,
+                        selectedMonthKey = ui.selectedMonthKey,
+                        availableMonths = ui.availableMonths,
+                        onSelectMonth = vm::onSelectMonthKey
+                    )
+                }
+                ui.activeBannerInfo?.let { (label, totals) ->
+                    item(key = "filter_banner") {
+                        ActiveFilterBanner(label = label, totals = totals, onClear = vm::clearAllFilters)
+                    }
+                }
+                item(key = "category_filters") {
+                    CategoryFilterRow(selectedFilter = ui.selectedFilter, onSelectFilter = vm::onSelectFilter)
+                }
             }
         }
 
