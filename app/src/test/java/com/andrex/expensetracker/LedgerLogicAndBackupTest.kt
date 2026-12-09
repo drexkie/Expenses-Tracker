@@ -1,0 +1,107 @@
+package com.andrex.expensetracker
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class LedgerLogicAndBackupTest {
+
+    @Test
+    fun detectCategory_prefersCustomRulesAndKeywordBoundaries() {
+        val rules = mapOf("iced matcha" to "Food")
+        assertEquals("Food", detectCategory("Iced Matcha", rules))
+        assertEquals("Bills", detectCategory("Monthly Water Bill", emptyMap()))
+        assertEquals("Food", detectCategory("Drinking Water", emptyMap()))
+        assertNull(detectCategory("Custom Unmatched Item", emptyMap()))
+    }
+
+    @Test
+    fun isNewerVersion_handlesMultiDigitPatchAndSuffixes() {
+        assertTrue(isNewerVersion("v1.0.10", "v1.0.9"))
+        assertTrue(isNewerVersion("1.1.0", "v1.0.99"))
+        assertFalse(isNewerVersion("v1.0.5-rc1", "v1.0.5"))
+        assertFalse(isNewerVersion("v1.0.4", "v1.0.5"))
+    }
+
+    @Test
+    fun periodCalculations_excludeFutureDatedEntries() {
+        val zone = ZoneId.systemDefault()
+        val todayNoon = LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val nextMonth = LocalDate.now(zone).plusMonths(2).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val logs = listOf(
+            ExpenseLog(1L, "Salary", 1000.0, "Cash In", todayNoon, isIncome = true),
+            ExpenseLog(2L, "Lunch", 200.0, "Food", todayNoon, isIncome = false),
+            ExpenseLog(3L, "Future Trip", 500.0, "Fare", nextMonth, isIncome = false)
+        )
+
+        val (todayNet, weekNet, monthNet) = computePeriodTotals(logs)
+        assertEquals(800.0, todayNet, 0.001)
+        assertEquals(800.0, weekNet, 0.001)
+        assertEquals(800.0, monthNet, 0.001)
+        assertEquals(200.0, computeMonthSpent(logs), 0.001)
+        assertEquals(200.0, computeCategorySpentThisMonth(logs)["Food"] ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun buildMissedDailyDeductions_capsAt365DaysAndProducesPositiveIds() {
+        val lastYear = LocalDate.now().minusDays(400).toString()
+        val (total, entries) = buildMissedDailyDeductions(lastYear, 50.0)
+        assertEquals(365, entries.size)
+        assertEquals(365 * 50.0, total, 0.001)
+        assertTrue(entries.all { it.id > 0L && !it.isIncome && it.amount == 50.0 })
+        assertEquals(365, entries.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun advanceDueEpochDay_handlesMonthEndCorrectly() {
+        val jan31 = LocalDate.of(2026, 1, 31).toEpochDay()
+        val next = LocalDate.ofEpochDay(advanceDueEpochDay(jan31, RecurringFrequency.MONTHLY))
+        assertEquals(LocalDate.of(2026, 2, 28), next)
+    }
+
+    @Test
+    fun csvExportAndImport_isDeterministicAndSafeAgainstFormulaInjection() {
+        val zone = ZoneId.systemDefault()
+        val ts = LocalDate.of(2026, 12, 8).atTime(9, 30).atZone(zone).toInstant().toEpochMilli()
+        val original = listOf(
+            ExpenseLog(10L, "=SUM(A1:A2)", 125.50, "Food", ts, isIncome = false),
+            ExpenseLog(11L, "Coffee", 125.50, "Food", ts, isIncome = false),
+            ExpenseLog(12L, "Coffee", 125.50, "Food", ts, isIncome = false),
+            ExpenseLog(13L, "Bonus", 500.00, "Cash In", ts, isIncome = true)
+        )
+
+        val csv = exportExpensesCsv(original)
+        assertTrue(csv.contains("'=SUM(A1:A2)"))
+
+        val parsed1 = parseExpensesCsv("test.csv", csv).getOrThrow()
+        val parsed2 = parseExpensesCsv("test.csv", csv).getOrThrow()
+
+        assertEquals(4, parsed1.entries.size)
+        assertEquals("=SUM(A1:A2)", parsed1.entries[0].title)
+        assertEquals(123.50, parsed1.netBalanceDelta, 0.001)
+        assertEquals(parsed1.entries.map { it.id }, parsed2.entries.map { it.id })
+        assertNotEquals(parsed1.entries[1].id, parsed1.entries[2].id)
+        assertTrue(parsed1.entries.all { it.id > 0L })
+    }
+
+    @Test
+    fun parseExpensesCsv_acceptsQuotedHeadersIsoAndSingleDigitDates() {
+        val raw = """
+            "Date","Type","Category","Title","Amount"
+            2026-12-08T14:30:00,Expense,Food,Snack,-45.00
+            12/8/2026,Deposit,Cash In,Refund,100.00
+        """.trimIndent()
+
+        val parsed = parseExpensesCsv("mixed.csv", raw).getOrThrow()
+        assertEquals(2, parsed.entries.size)
+        assertFalse(parsed.entries[0].isIncome)
+        assertTrue(parsed.entries[1].isIncome)
+        assertEquals(55.0, parsed.netBalanceDelta, 0.001)
+    }
+}
