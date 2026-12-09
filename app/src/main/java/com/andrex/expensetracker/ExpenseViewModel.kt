@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Locale
@@ -41,6 +42,8 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val _rules = MutableStateFlow(loadCustomRules(prefs))
     private val _filter = MutableStateFlow(FilterState())
     private var lastDeleted: ExpenseLog? = null
+    @Volatile
+    private var lastMaintenanceDay: String? = null
 
     private val expensesFlow = expenseDao.observeAll().map { rows -> rows.map { it.toExpenseLog() } }
     private val metaFlow = metaDao.observeMeta().map {
@@ -70,7 +73,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val filtered = list.filter { entry ->
             val matchesDate = filter.selectedDateKey == null || toDateKey(entry.timestamp) == filter.selectedDateKey
             val matchesMonth = filter.selectedMonthKey == null || toMonthKey(entry.timestamp) == filter.selectedMonthKey
-            val matchesCat = filter.selectedFilter == "All" || (!entry.isIncome && entry.category == filter.selectedFilter)
+            val matchesCat = when (filter.selectedFilter) {
+                "All" -> true
+                "Cash In" -> entry.isIncome
+                else -> !entry.isIncome && entry.category == filter.selectedFilter
+            }
             val matchesSearch = q.isEmpty() ||
                 entry.title.lowercase(Locale.US).contains(q) ||
                 entry.category.lowercase(Locale.US).contains(q)
@@ -93,6 +100,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             filter.searchQuery.isNotBlank() -> "No logs matching \"${filter.searchQuery.trim()}\"."
             filter.selectedDateKey != null -> "No logs recorded on ${formatDisplayDateKey(filter.selectedDateKey)}."
             filter.selectedMonthKey != null -> "No logs recorded in ${formatDisplayMonthKey(filter.selectedMonthKey)}."
+            filter.selectedFilter == "Cash In" -> "No Cash In entries found."
             filter.selectedFilter != "All" -> "No ${filter.selectedFilter} expenses found."
             else -> "No logs yet. Add your first expense above."
         }
@@ -128,9 +136,18 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     )
 
     init {
+        refreshMaintenanceIfNeeded()
+    }
+
+    fun refreshMaintenanceIfNeeded() {
+        val todayStr = LocalDate.now().toString()
+        if (lastMaintenanceDay == todayStr) return
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
-                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                if (lastMaintenanceDay != LocalDate.now().toString()) {
+                    LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                    lastMaintenanceDay = LocalDate.now().toString()
+                }
             }
         }
     }
@@ -271,13 +288,24 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addRecurringBill(title: String, amount: Double, category: String, frequency: RecurringFrequency) {
+    fun addRecurringBill(title: String, amount: Double, category: String, frequency: RecurringFrequency, firstDueEpochDay: Long) {
         val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
-        val nextDue = advanceDueEpochDay(LocalDate.now().toEpochDay(), frequency)
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
-                billDao.upsert(RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, nextDue, true))
+                billDao.upsert(RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, firstDueEpochDay, true))
+                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+            }
+        }
+    }
+
+    internal fun updateRecurringBill(bill: RecurringBill) {
+        val cleanTitle = bill.title.trim().take(MAX_TITLE_LENGTH)
+        if (cleanTitle.isEmpty() || !bill.amount.isFinite() || bill.amount <= 0.0 || bill.amount > MAX_AMOUNT_VALUE) return
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                billDao.upsert(bill.copy(title = cleanTitle, category = sanitizeCategory(bill.category)).toEntity())
+                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
             }
         }
     }
@@ -298,16 +326,12 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    internal fun importCsv(payload: CsvImportPayload) {
+    internal fun importCsv(payload: CsvImportPayload, onResult: (Int, Int) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                db.withTransaction {
-                    val cur = currentMeta()
-                    expenseDao.insertAllIgnore(payload.entries.map { it.toEntity() })
-                    metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + payload.netBalanceDelta))
-                }
-                MoxieWidgetProvider.refreshAll(getApplication())
+            val (added, skipped) = writeMutex.withLock {
+                LedgerMaintenance.importCsvDeduped(getApplication(), db, payload)
             }
+            withContext(Dispatchers.Main) { onResult(added, skipped) }
         }
     }
 
@@ -315,20 +339,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _filter.value = FilterState()
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
-                val cur = currentMeta()
-                LedgerMaintenance.saveSnapshotBeforeOverwrite(getApplication(), "pre-restore", db, cur, _rules.value)
-                db.withTransaction {
-                    expenseDao.deleteAll()
-                    if (payload.expenses.isNotEmpty()) expenseDao.insertAllReplace(payload.expenses.map { it.toEntity() })
-                    budgetDao.deleteAll()
-                    if (payload.categoryBudgets.isNotEmpty()) budgetDao.insertAll(payload.categoryBudgets.map { CategoryBudgetEntity(it.key, it.value) })
-                    billDao.deleteAll()
-                    if (payload.recurringBills.isNotEmpty()) billDao.insertAll(payload.recurringBills.map { it.toEntity() })
-                    metaDao.upsert(cur.copy(totalBalance = payload.balance, dailyDeduction = payload.dailyDeduction, monthlyBudget = payload.monthlyBudget, lastDeductDay = LocalDate.now().toString()))
-                }
+                LedgerMaintenance.restoreFromPayload(getApplication(), db, currentMeta(), _rules.value, payload)
                 _rules.value = payload.customRules
                 saveRules(payload.customRules)
-                MoxieWidgetProvider.refreshAll(getApplication())
+                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                lastMaintenanceDay = LocalDate.now().toString()
             }
         }
     }
@@ -339,17 +354,10 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
-                val cur = currentMeta()
-                LedgerMaintenance.saveSnapshotBeforeOverwrite(getApplication(), "pre-reset", db, cur, _rules.value)
-                db.withTransaction {
-                    expenseDao.deleteAll()
-                    budgetDao.deleteAll()
-                    billDao.deleteAll()
-                    metaDao.upsert(cur.copy(totalBalance = 0.0, dailyDeduction = 0.0, monthlyBudget = 0.0, lastDeductDay = LocalDate.now().toString()))
-                }
+                LedgerMaintenance.resetLedger(getApplication(), db, currentMeta(), _rules.value)
                 _rules.value = emptyMap()
                 saveRules(emptyMap())
-                MoxieWidgetProvider.refreshAll(getApplication())
+                lastMaintenanceDay = LocalDate.now().toString()
             }
         }
     }
