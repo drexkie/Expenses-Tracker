@@ -1,257 +1,381 @@
 package com.andrex.expensetracker
 
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Interceptor
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.util.Locale
 
-data class ReleaseInfo(val tagName: String, val apkUrl: String)
+internal val GreenPositive = Color(0xFF22C55E)
+internal val RedExpense = Color(0xFFEF4444)
+internal val AmberWarning = Color(0xFFF59E0B)
 
-object UpdateManager {
-    private const val GITHUB_API_URL =
-        "https://api.github.com/repos/drexkie/Expenses-Tracker/releases/latest"
-    private const val MAX_APK_BYTES = 100L * 1024L * 1024L
+internal fun categoryColor(category: String): Color = when (category) {
+    "Food" -> Color(0xFFF97316)
+    "Fare" -> Color(0xFF3B82F6)
+    "Bills" -> Color(0xFFEF4444)
+    "Shopping" -> Color(0xFFA855F7)
+    "Load" -> Color(0xFF14B8A6)
+    "Cash In" -> GreenPositive
+    else -> Color(0xFF64748B)
+}
 
-    private val ALLOWED_HOSTS = setOf(
-        "api.github.com",
-        "github.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-        "github-releases.githubusercontent.com"
-    )
-
-    private val hostValidationInterceptor = Interceptor { chain ->
-        val req = chain.request()
-        if (!isTrustedHttpsUrl(req.url.toString())) {
-            throw SecurityException("Blocked untrusted redirect or URL host: ${req.url.host}")
-        }
-        chain.proceed(req)
+@Composable
+internal fun BalanceSummaryCard(
+    totalBalance: Double,
+    periodTotals: Triple<Double, Double, Double>,
+    monthlyBudget: Double,
+    monthSpent: Double,
+    categoryBudgets: Map<String, Double>,
+    categorySpentThisMonth: Map<String, Double>,
+    dailyDeduction: Double,
+    activeBillsCount: Int,
+    onOpenBudgets: () -> Unit,
+    onOpenBills: () -> Unit
+) {
+    val neutral = MaterialTheme.colorScheme.onSurface
+    val (balText, balColor) = when {
+        totalBalance > 0.005 -> String.format(Locale.US, "₱%,.2f", totalBalance) to GreenPositive
+        totalBalance < -0.005 -> String.format(Locale.US, "-₱%,.2f", -totalBalance) to RedExpense
+        else -> "₱0.00" to neutral
+    }
+    val overCapCount = categoryBudgets.count { (cat, cap) -> cap > 0.0 && (categorySpentThisMonth[cat] ?: 0.0) > cap }
+    val nearCapCount = categoryBudgets.count { (cat, cap) ->
+        val spent = categorySpentThisMonth[cat] ?: 0.0
+        cap > 0.0 && spent <= cap && spent >= cap * 0.8
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .addNetworkInterceptor(hostValidationInterceptor)
-        .build()
-
-    fun isTrustedHttpsUrl(rawUrl: String): Boolean {
-        val parsed = rawUrl.toHttpUrlOrNull() ?: return false
-        if (!parsed.isHttps) return false
-        val host = parsed.host.lowercase()
-        return host in ALLOWED_HOSTS
-    }
-
-    fun canInstallPackages(context: Context): Boolean =
-        context.packageManager.canRequestPackageInstalls()
-
-    fun openInstallPermissionSettings(context: Context) {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:${context.packageName}")
-        ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-        runCatching { context.startActivity(intent) }
-    }
-
-    suspend fun checkForUpdate(currentVersion: String): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url(GITHUB_API_URL)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "Expense-Tracker-Android")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("GitHub API HTTP ${response.code}"))
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column {
+                    Text("Current Balance", style = MaterialTheme.typography.labelMedium)
+                    Text(text = balText, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = balColor)
                 }
-                val bodyStr = response.body?.string()
-                    ?: return@withContext Result.failure(Exception("Empty response"))
-                val json = JSONObject(bodyStr)
-                val rawTag = json.optString("tag_name", "")
-                val cleanLatest = rawTag.removePrefix("v").trim()
-                val cleanCurrent = currentVersion.removePrefix("v").trim()
-
-                if (cleanLatest.isNotEmpty() && isNewerVersion(cleanLatest, cleanCurrent)) {
-                    val assets = json.optJSONArray("assets")
-                    if (assets != null) {
-                        for (i in 0 until assets.length()) {
-                            val asset = assets.optJSONObject(i) ?: continue
-                            val name = asset.optString("name", "")
-                            val downloadUrl = asset.optString("browser_download_url", "")
-                            if (name.endsWith(".apk", ignoreCase = true) && isTrustedHttpsUrl(downloadUrl)) {
-                                return@withContext Result.success(
-                                    ReleaseInfo(
-                                        tagName = if (rawTag.startsWith("v")) rawTag else "v$cleanLatest",
-                                        apkUrl = downloadUrl
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    return@withContext Result.failure(Exception("Release $rawTag has no valid APK asset yet"))
+                val badgeText = when {
+                    overCapCount > 0 -> "$overCapCount Cap Exceeded"
+                    nearCapCount > 0 -> "$nearCapCount Cap ≥80%"
+                    categoryBudgets.isNotEmpty() -> "Category Caps (${categoryBudgets.size})"
+                    else -> "Category Caps"
                 }
-                Result.success(null)
+                val badgeColor = when {
+                    overCapCount > 0 -> RedExpense
+                    nearCapCount > 0 -> AmberWarning
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeColor,
+                    modifier = Modifier.clickable(onClick = onOpenBudgets).padding(vertical = 2.dp)
+                )
             }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun downloadAndInstallApk(
-        context: Context,
-        apkUrl: String,
-        onProgress: (Float) -> Unit
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val tmpFile = File(updatesDir, "Moxie-Ledger-Update.apk.tmp")
-        val apkFile = File(updatesDir, "Moxie-Ledger-Update.apk")
-        try {
-            if (!isTrustedHttpsUrl(apkUrl)) {
-                return@withContext Result.failure(SecurityException("Untrusted update download URL"))
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                PeriodStat("Today", periodTotals.first, Alignment.Start)
+                PeriodStat("This Week", periodTotals.second, Alignment.CenterHorizontally)
+                PeriodStat("This Month", periodTotals.third, Alignment.End)
             }
-
-            val request = Request.Builder()
-                .url(apkUrl)
-                .header("User-Agent", "Expense-Tracker-Android")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("Download failed: HTTP ${response.code}"))
+            if (monthlyBudget > 0.0) {
+                val ratio = (monthSpent / monthlyBudget).toFloat().coerceIn(0f, 1f)
+                val barColor = when {
+                    monthSpent > monthlyBudget -> RedExpense
+                    ratio >= 0.8f -> AmberWarning
+                    else -> GreenPositive
                 }
-                val body = response.body ?: return@withContext Result.failure(Exception("Empty APK stream"))
-                val totalBytes = body.contentLength()
-                if (totalBytes > MAX_APK_BYTES) {
-                    return@withContext Result.failure(SecurityException("APK exceeds maximum allowed size"))
-                }
-
-                if (tmpFile.exists()) tmpFile.delete()
-                if (totalBytes <= 0L) withContext(Dispatchers.Main) { onProgress(-1f) }
-
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var bytesRead: Int
-                        var downloaded = 0L
-                        var lastReportedPercent = -1
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
-                            downloaded += bytesRead
-                            if (downloaded > MAX_APK_BYTES) {
-                                error("APK download exceeded maximum allowed size")
-                            }
-                            output.write(buffer, 0, bytesRead)
-                            if (totalBytes > 0L) {
-                                val fraction = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                val percent = (fraction * 100f).toInt()
-                                if (percent != lastReportedPercent) {
-                                    lastReportedPercent = percent
-                                    withContext(Dispatchers.Main) { onProgress(fraction) }
-                                }
-                            }
-                        }
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Monthly Budget", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = String.format(Locale.US, "₱%,.2f / ₱%,.2f", monthSpent, monthlyBudget),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = barColor
+                        )
                     }
-                }
-
-                if (!verifyApkMatchesInstalledSigner(context, tmpFile)) {
-                    tmpFile.delete()
-                    return@withContext Result.failure(
-                        SecurityException("APK signature or package ID does not match Moxie Ledger.")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        color = barColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                     )
                 }
-
-                if (apkFile.exists()) apkFile.delete()
-                if (!tmpFile.renameTo(apkFile)) {
-                    tmpFile.copyTo(apkFile, overwrite = true)
-                    tmpFile.delete()
-                }
-
-                val missingPerm = withContext(Dispatchers.Main) {
-                    if (!canInstallPackages(context)) {
-                        openInstallPermissionSettings(context)
-                        true
-                    } else {
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/vnd.android.package-archive")
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        }
-                        context.startActivity(installIntent)
-                        false
-                    }
-                }
-                if (missingPerm) {
-                    Result.failure(SecurityException("Allow 'Install unknown apps' for Moxie Ledger, then tap Download & Install again."))
-                } else {
-                    Result.success(Unit)
-                }
             }
-        } catch (e: Exception) {
-            if (tmpFile.exists()) tmpFile.delete()
-            Result.failure(e)
+            if (dailyDeduction > 0.0 || activeBillsCount > 0) {
+                val autoSummary = buildList {
+                    if (dailyDeduction > 0.0) add(String.format(Locale.US, "Daily Auto: -₱%,.2f", dailyDeduction))
+                    if (activeBillsCount > 0) add("$activeBillsCount Active ${if (activeBillsCount == 1) "Bill" else "Bills"}")
+                }.joinToString("  •  ")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = autoSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBills)
+                )
+            }
         }
     }
+}
 
-    private fun verifyApkMatchesInstalledSigner(context: Context, apkFile: File): Boolean = runCatching {
-        val pm = context.packageManager
-        val installedInfo = getPackageInfoCompat(pm, context.packageName) ?: return false
-        val archiveInfo = getArchiveInfoCompat(pm, apkFile.absolutePath) ?: return false
-        if (archiveInfo.packageName != context.packageName) return false
+@Composable
+private fun PeriodStat(label: String, amount: Double, alignment: Alignment.Horizontal) {
+    val (text, color) = when {
+        amount > 0.005 -> String.format(Locale.US, "+₱%,.2f", amount) to GreenPositive
+        amount < -0.005 -> String.format(Locale.US, "-₱%,.2f", -amount) to RedExpense
+        else -> "₱0.00" to MaterialTheme.colorScheme.onSurface
+    }
+    Column(horizontalAlignment = alignment) {
+        Text(label, style = MaterialTheme.typography.labelSmall)
+        Text(text = text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color)
+    }
+}
 
-        val installedDigests = extractSignerDigests(installedInfo)
-        val archiveDigests = extractSignerDigests(archiveInfo)
-        installedDigests.isNotEmpty() && installedDigests.any { it in archiveDigests }
-    }.getOrDefault(false)
-
-    private fun getPackageInfoCompat(pm: PackageManager, pkgName: String): PackageInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+@Composable
+internal fun QuickEntryRow(
+    itemTitle: String,
+    itemAmount: String,
+    errorMessage: String?,
+    titleFocusRequester: FocusRequester,
+    onTitleChange: (String) -> Unit,
+    onAmountChange: (String) -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = itemTitle,
+                onValueChange = onTitleChange,
+                label = { Text("Item") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.weight(1.3f).focusRequester(titleFocusRequester)
+            )
+            OutlinedTextField(
+                value = itemAmount,
+                onValueChange = { raw ->
+                    if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) onAmountChange(raw)
+                },
+                label = { Text("₱") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                modifier = Modifier.weight(0.9f)
+            )
+            FilledIconButton(onClick = onSubmit) {
+                Icon(Icons.Default.Add, contentDescription = "Add Expense")
+            }
         }
+        if (errorMessage != null) Text(errorMessage, color = RedExpense, style = MaterialTheme.typography.labelSmall)
+    }
+}
 
-    private fun getArchiveInfoCompat(pm: PackageManager, apkPath: String): PackageInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+@Composable
+internal fun SearchAndMonthBar(
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    selectedMonthKey: String?,
+    availableMonths: List<String>,
+    onSelectMonth: (String?) -> Unit
+) {
+    var monthMenuExpanded by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text("Search logs...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+        )
+        Box {
+            OutlinedButton(
+                onClick = { monthMenuExpanded = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
+            ) {
+                Icon(Icons.Default.CalendarMonth, contentDescription = "Select Month", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = selectedMonthKey?.let { formatDisplayMonthKey(it) } ?: "Month", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(expanded = monthMenuExpanded, onDismissRequest = { monthMenuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("All Months", fontWeight = if (selectedMonthKey == null) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { onSelectMonth(null); monthMenuExpanded = false }
+                )
+                if (availableMonths.isEmpty()) {
+                    DropdownMenuItem(text = { Text("No recorded months yet") }, enabled = false, onClick = {})
+                } else {
+                    availableMonths.forEach { key ->
+                        DropdownMenuItem(
+                            text = { Text(formatDisplayMonthKey(key), fontWeight = if (selectedMonthKey == key) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { onSelectMonth(key); monthMenuExpanded = false }
+                        )
+                    }
+                }
+            }
         }
+    }
+}
 
-    private fun extractSignerDigests(info: PackageInfo): Set<String> {
-        val md = MessageDigest.getInstance("SHA-256")
-        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+@Composable
+internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onClear: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second), style = MaterialTheme.typography.bodySmall)
+            }
+            IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear Filter") }
+        }
+    }
+}
+
+@Composable
+internal fun CategoryFilterRow(selectedFilter: String, onSelectFilter: (String) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(listOf("All", "Cash In") + CATEGORIES) { cat ->
+            FilterChip(selected = selectedFilter == cat, onClick = { onSelectFilter(cat) }, label = { Text(cat) })
+        }
+    }
+}
+
+@Composable
+internal fun ExpenseLogsFeed(
+    listState: LazyListState,
+    filteredExpenses: List<ExpenseLog>,
+    emptyMessage: String,
+    modifier: Modifier = Modifier,
+    onEditClick: (ExpenseLog) -> Unit,
+    headerContent: LazyListScope.() -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val topEntryId = filteredExpenses.firstOrNull()?.id
+    var lastTopId by remember { mutableStateOf<Long?>(null) }
+    val showJumpToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
+
+    LaunchedEffect(topEntryId) {
+        if (topEntryId != null && lastTopId != null && topEntryId != lastTopId && listState.firstVisibleItemIndex > 2) {
+            listState.animateScrollToItem(0)
+        }
+        lastTopId = topEntryId
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        headerContent()
+        if (filteredExpenses.isEmpty()) {
+            item(key = "empty_state") {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    Text(emptyMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         } else {
-            @Suppress("DEPRECATION")
-            info.signatures
-        } ?: return emptySet()
-
-        return rawSignatures.map { sig ->
-            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
-        }.toSet()
+            item(key = "logs_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "Recent Logs (${filteredExpenses.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showJumpToTop) {
+                        Text(
+                            text = "Latest ↑",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { scope.launch { listState.animateScrollToItem(0) } }
+                        )
+                    }
+                }
+            }
+            items(items = filteredExpenses, key = { it.id }, contentType = { it.isIncome }) { entry ->
+                val amountColor = if (entry.isIncome) GreenPositive else RedExpense
+                val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
+                val dotColor = if (entry.isIncome) GreenPositive else categoryColor(entry.category)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(text = "${entry.category} • ${formatDate(entry.timestamp)}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
+                            fontWeight = FontWeight.Bold,
+                            color = amountColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        IconButton(onClick = { onEditClick(entry) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
