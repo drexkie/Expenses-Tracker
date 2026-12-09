@@ -55,7 +55,10 @@ internal fun BalanceSummaryCard(
     monthSpent: Double,
     categoryBudgets: Map<String, Double>,
     categorySpentThisMonth: Map<String, Double>,
-    onOpenBudgets: () -> Unit
+    dailyDeduction: Double,
+    activeBillsCount: Int,
+    onOpenBudgets: () -> Unit,
+    onOpenBills: () -> Unit
 ) {
     val neutral = MaterialTheme.colorScheme.onSurface
     val (balText, balColor) = when {
@@ -127,6 +130,19 @@ internal fun BalanceSummaryCard(
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                     )
                 }
+            }
+            if (dailyDeduction > 0.0 || activeBillsCount > 0) {
+                val autoSummary = buildList {
+                    if (dailyDeduction > 0.0) add(String.format(Locale.US, "Daily Auto: -₱%,.2f", dailyDeduction))
+                    if (activeBillsCount > 0) add("$activeBillsCount Active ${if (activeBillsCount == 1) "Bill" else "Bills"}")
+                }.joinToString("  •  ")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = autoSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBills)
+                )
             }
         }
     }
