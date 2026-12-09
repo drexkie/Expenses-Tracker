@@ -75,15 +75,20 @@ internal fun SettingsDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = budgetInput,
-                        onValueChange = { raw -> if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) budgetInput = raw },
+                        onValueChange = { raw -> if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) budgetInput = raw },
                         label = { Text("0.00 = Off") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        onSaveMonthlyBudget(budgetInput.toDoubleOrNull() ?: 0.0)
-                        Toast.makeText(context, "Monthly budget saved.", Toast.LENGTH_SHORT).show()
+                        val parsed = if (budgetInput.isBlank()) 0.0 else budgetInput.toDoubleOrNull()
+                        if (parsed == null || parsed > MAX_AMOUNT_VALUE) {
+                            Toast.makeText(context, "Enter a valid budget under ₱999,999,999.99.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onSaveMonthlyBudget(parsed)
+                            Toast.makeText(context, "Monthly budget saved.", Toast.LENGTH_SHORT).show()
+                        }
                     }) { Text("Save") }
                 }
 
@@ -91,15 +96,20 @@ internal fun SettingsDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = dailyInput,
-                        onValueChange = { raw -> if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) dailyInput = raw },
+                        onValueChange = { raw -> if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) dailyInput = raw },
                         label = { Text("0.00 = Off") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        onSaveDailyDeduction(dailyInput.toDoubleOrNull() ?: 0.0)
-                        Toast.makeText(context, "Daily deduction saved.", Toast.LENGTH_SHORT).show()
+                        val parsed = if (dailyInput.isBlank()) 0.0 else dailyInput.toDoubleOrNull()
+                        if (parsed == null || parsed > MAX_AMOUNT_VALUE) {
+                            Toast.makeText(context, "Enter a valid deduction under ₱999,999,999.99.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onSaveDailyDeduction(parsed)
+                            Toast.makeText(context, "Daily deduction saved.", Toast.LENGTH_SHORT).show()
+                        }
                     }) { Text("Save") }
                 }
 
