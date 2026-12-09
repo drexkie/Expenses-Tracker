@@ -18,6 +18,7 @@ internal const val MAX_TITLE_LENGTH = 120
 internal const val MAX_AMOUNT_VALUE = 999_999_999.99
 internal const val MAX_BACKUP_BYTES = 10 * 1024 * 1024L
 
+internal val AMOUNT_INPUT_REGEX = Regex("^\\d*\\.?\\d{0,2}$")
 internal val VERSION_TAG = "v${BuildConfig.VERSION_NAME}"
 internal val APP_VERSION = "$VERSION_TAG (Build ${BuildConfig.VERSION_CODE})"
 internal const val REPO_RELEASES_URL = "https://github.com/drexkie/Expenses-Tracker/releases/latest"
@@ -76,6 +77,13 @@ internal sealed class UpdateResult {
     data class Available(val tag: String, val apkUrl: String) : UpdateResult()
     data class Error(val message: String) : UpdateResult()
 }
+
+internal data class FilterState(
+    val searchQuery: String = "",
+    val selectedFilter: String = "All",
+    val selectedDateKey: String? = null,
+    val selectedMonthKey: String? = null
+)
 
 internal data class TrackerUiState(
     val isDarkMode: Boolean = true,
