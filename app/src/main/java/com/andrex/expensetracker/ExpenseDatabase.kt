@@ -84,7 +84,7 @@ interface ExpenseDao {
     suspend fun insert(item: ExpenseEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnore(items: List<ExpenseEntity>)
+    suspend fun insertAllIgnore(items: List<ExpenseEntity>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllReplace(items: List<ExpenseEntity>)
