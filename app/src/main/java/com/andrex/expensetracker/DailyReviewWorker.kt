@@ -44,10 +44,15 @@ class DailyReviewWorker(
         val todaySpent = todayLogs.filter { !it.isIncome }.sumOf { it.amount }
         val todayAdded = todayLogs.filter { it.isIncome }.sumOf { it.amount }
 
+        val balanceText = if (balance < -0.005) {
+            String.format(Locale.US, "-₱%,.2f", -balance)
+        } else {
+            String.format(Locale.US, "₱%,.2f", balance)
+        }
         val message = String.format(
             Locale.US,
-            "Spent today: -₱%,.2f | Added: +₱%,.2f | Balance: ₱%,.2f",
-            todaySpent, todayAdded, balance
+            "Spent today: -₱%,.2f | Added: +₱%,.2f | Balance: %s",
+            todaySpent, todayAdded, balanceText
         )
 
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
