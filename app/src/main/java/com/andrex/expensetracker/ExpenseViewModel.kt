@@ -261,4 +261,104 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun saveCategoryBudget(category: String, limit: Double) {
         val safeCat = sanitizeCategory(category)
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.
+            writeMutex.withLock {
+                if (limit > 0.0 && limit.isFinite() && limit <= MAX_AMOUNT_VALUE) {
+                    budgetDao.upsert(CategoryBudgetEntity(safeCat, limit))
+                } else {
+                    budgetDao.deleteByCategory(safeCat)
+                }
+            }
+        }
+    }
+
+    fun addRecurringBill(title: String, amount: Double, category: String, frequency: RecurringFrequency) {
+        val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
+        if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
+        val nextDue = advanceDueEpochDay(LocalDate.now().toEpochDay(), frequency)
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                billDao.upsert(RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, nextDue, true))
+            }
+        }
+    }
+
+    internal fun toggleRecurringBill(bill: RecurringBill, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock { billDao.upsert(bill.copy(enabled = enabled).toEntity()) }
+        }
+    }
+
+    fun deleteRecurringBill(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) { writeMutex.withLock { billDao.deleteById(id) } }
+    }
+
+    fun deleteCustomRule(keyword: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock { saveRules(_rules.updateAndGet { it - keyword }) }
+        }
+    }
+
+    internal fun importCsv(payload: CsvImportPayload) {
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                db.withTransaction {
+                    val cur = currentMeta()
+                    expenseDao.insertAllIgnore(payload.entries.map { it.toEntity() })
+                    metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + payload.netBalanceDelta))
+                }
+                MoxieWidgetProvider.refreshAll(getApplication())
+            }
+        }
+    }
+
+    internal fun restoreBackup(payload: BackupPayload) {
+        _filter.value = FilterState()
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val cur = currentMeta()
+                LedgerMaintenance.saveSnapshotBeforeOverwrite(getApplication(), "pre-restore", db, cur, _rules.value)
+                db.withTransaction {
+                    expenseDao.deleteAll()
+                    if (payload.expenses.isNotEmpty()) expenseDao.insertAllReplace(payload.expenses.map { it.toEntity() })
+                    budgetDao.deleteAll()
+                    if (payload.categoryBudgets.isNotEmpty()) budgetDao.insertAll(payload.categoryBudgets.map { CategoryBudgetEntity(it.key, it.value) })
+                    billDao.deleteAll()
+                    if (payload.recurringBills.isNotEmpty()) billDao.insertAll(payload.recurringBills.map { it.toEntity() })
+                    metaDao.upsert(cur.copy(totalBalance = payload.balance, dailyDeduction = payload.dailyDeduction, monthlyBudget = payload.monthlyBudget, lastDeductDay = LocalDate.now().toString()))
+                }
+                _rules.value = payload.customRules
+                saveRules(payload.customRules)
+                MoxieWidgetProvider.refreshAll(getApplication())
+            }
+        }
+    }
+
+    fun resetAll() {
+        _filter.value = FilterState()
+        itemTitle = ""
+        itemAmount = ""
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val cur = currentMeta()
+                LedgerMaintenance.saveSnapshotBeforeOverwrite(getApplication(), "pre-reset", db, cur, _rules.value)
+                db.withTransaction {
+                    expenseDao.deleteAll()
+                    budgetDao.deleteAll()
+                    billDao.deleteAll()
+                    metaDao.upsert(cur.copy(totalBalance = 0.0, dailyDeduction = 0.0, monthlyBudget = 0.0, lastDeductDay = LocalDate.now().toString()))
+                }
+                _rules.value = emptyMap()
+                saveRules(emptyMap())
+                MoxieWidgetProvider.refreshAll(getApplication())
+            }
+        }
+    }
+
+    private fun currentMeta(): LedgerMetaEntity = metaDao.getMetaBlocking() ?: LedgerMetaEntity(id = 1, seededFromPrefs = true)
+
+    private fun saveRules(rules: Map<String, String>) {
+        val obj = JSONObject()
+        rules.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_CUSTOM_RULES_JSON, obj.toString()).commit()
+    }
+}
