@@ -93,7 +93,7 @@ internal fun EditExpenseDialog(
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = { raw ->
-                        if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                        if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) {
                             errorMsg = null
                             amountInput = raw
                         }
@@ -199,7 +199,7 @@ internal fun AddCashDialog(
                 OutlinedTextField(
                     value = cashInput,
                     onValueChange = { raw ->
-                        if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                        if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) {
                             errorMsg = null
                             cashInput = raw
                         }
