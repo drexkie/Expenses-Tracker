@@ -26,7 +26,8 @@ private const val MAX_AUTO_SNAPSHOTS = 5
 private const val SNAPSHOT_DIR_NAME = "auto_snapshots"
 internal const val BACKUP_FOLDER_LABEL = "Downloads/MoxieLedger"
 private val BACKUP_RELATIVE_PATH = "${Environment.DIRECTORY_DOWNLOADS}/MoxieLedger"
-private val SNAPSHOT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
+private val SNAPSHOT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.US)
+private val SNAPSHOT_LABEL_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM dd, hh:mm a", Locale.getDefault())
 
 internal data class SavedBackupEntry(val uri: Uri, val displayName: String, val sizeBytes: Long)
 internal data class AutoSnapshotEntry(val fileName: String, val label: String, val sizeBytes: Long)
@@ -104,7 +105,7 @@ internal object BackupRepository {
         dir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".json") }
             ?.sortedByDescending { it.lastModified() }
-            ?.map { AutoSnapshotEntry(it.name, it.name.removeSuffix(".json"), it.length()) }
+            ?.map { AutoSnapshotEntry(it.name, formatSnapshotLabel(it.name, it.lastModified()), it.length()) }
             .orEmpty()
     }
 
@@ -224,6 +225,19 @@ internal object BackupRepository {
             name to size
         } ?: (null to -1L)
     }.getOrDefault(null to -1L)
+
+    private fun formatSnapshotLabel(fileName: String, modifiedMillis: Long): String {
+        val kind = when {
+            fileName.contains("pre-restore") -> "Before Restore"
+            fileName.contains("pre-reset") -> "Before Reset"
+            else -> "Auto-Snapshot"
+        }
+        val stamp = java.time.Instant.ofEpochMilli(modifiedMillis)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDateTime()
+            .format(SNAPSHOT_LABEL_FMT)
+        return "$kind • $stamp"
+    }
 
     private fun isMoxieBackupFileName(name: String): Boolean {
         val lower = name.trim().lowercase(Locale.US)
