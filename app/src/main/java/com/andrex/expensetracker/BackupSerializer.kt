@@ -14,6 +14,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val CSV_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
 private val CSV_DATETIME_PARSERS = listOf(
     CSV_DATE_FMT,
     DateTimeFormatter.ISO_LOCAL_DATE_TIME,
@@ -26,6 +27,7 @@ private val CSV_DATETIME_PARSERS = listOf(
     DateTimeFormatter.ofPattern("MMM dd, yyyy h:mm a", Locale.US),
     DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a", Locale.US)
 )
+
 private val CSV_DATE_ONLY_PARSERS = listOf(
     DateTimeFormatter.ISO_LOCAL_DATE,
     DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US),
@@ -85,8 +87,9 @@ internal fun loadCustomRules(prefs: SharedPreferences): Map<String, String> {
         buildMap {
             val keys = obj.keys()
             while (keys.hasNext()) {
-                val k = keys.next().trim().lowercase(Locale.US)
-                if (k.isNotEmpty()) put(k, sanitizeCategory(obj.optString(k, "Others")))
+                val rawKey = keys.next()
+                val k = rawKey.trim().lowercase(Locale.US)
+                if (k.isNotEmpty()) put(k, sanitizeCategory(obj.optString(rawKey, "Others")))
             }
         }
     } catch (_: Exception) {
@@ -150,8 +153,9 @@ internal fun parseBackupJson(raw: String): Result<BackupPayload> = try {
                 if (rulesObj != null) {
                     val keys = rulesObj.keys()
                     while (keys.hasNext()) {
-                        val k = keys.next().trim().lowercase(Locale.US).take(MAX_TITLE_LENGTH)
-                        if (k.isNotEmpty()) put(k, sanitizeCategory(rulesObj.optString(k, "Others")))
+                        val rawKey = keys.next()
+                        val k = rawKey.trim().lowercase(Locale.US).take(MAX_TITLE_LENGTH)
+                        if (k.isNotEmpty()) put(k, sanitizeCategory(rulesObj.optString(rawKey, "Others")))
                     }
                 }
             }
