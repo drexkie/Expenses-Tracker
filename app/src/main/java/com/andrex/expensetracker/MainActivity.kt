@@ -49,9 +49,9 @@ class MainActivity : ComponentActivity() {
 
 private fun readBundledWhatsNew(context: Context): String = try {
     context.assets.open("whats_new.txt").bufferedReader().use { it.readText() }.trim()
-        .ifEmpty { "• Bug fixes and stability improvements." }
+        .ifEmpty { defaultWhatsNewNotes() }
 } catch (_: Exception) {
-    "• Bug fixes and stability improvements."
+    defaultWhatsNewNotes()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,11 +75,14 @@ private fun ExpenseTrackerApp(
     var showCashDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
+    var showRulesDialog by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<ExpenseLog?>(null) }
+    var entryError by remember { mutableStateOf<String?>(null) }
 
     val backupActions = rememberBackupActions(
         balance = ui.totalBalance,
         dailyDeduction = ui.dailyDeduction,
+        monthlyBudget = ui.monthlyBudget,
         expenses = ui.expenses,
         customRules = ui.customRules,
         onBackupParsed = { pendingRestore = it },
@@ -124,19 +127,31 @@ private fun ExpenseTrackerApp(
                 modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BalanceSummaryCard(totalBalance = ui.totalBalance, periodTotals = ui.periodTotals)
+                BalanceSummaryCard(
+                    totalBalance = ui.totalBalance,
+                    periodTotals = ui.periodTotals,
+                    monthlyBudget = ui.monthlyBudget,
+                    monthSpent = ui.monthSpent
+                )
                 QuickEntryRow(
                     itemTitle = vm.itemTitle,
                     itemAmount = vm.itemAmount,
-                    onTitleChange = vm::onTitleChange,
-                    onAmountChange = vm::onAmountChange,
+                    errorMessage = entryError,
+                    onTitleChange = { entryError = null; vm.onTitleChange(it) },
+                    onAmountChange = { entryError = null; vm.onAmountChange(it) },
                     onSubmit = {
-                        val parsed = vm.itemAmount.toDoubleOrNull() ?: 0.0
+                        val parsed = vm.itemAmount.toDoubleOrNull()
                         val cleanTitle = vm.itemTitle.trim()
-                        if (cleanTitle.isNotEmpty() && parsed > 0.0) {
-                            val detected = detectCategory(cleanTitle, ui.customRules)
-                            if (detected != null) vm.commitExpense(cleanTitle, parsed, detected, false)
-                            else pendingExpense = cleanTitle to parsed
+                        when {
+                            cleanTitle.isEmpty() -> entryError = "Enter an item name."
+                            parsed == null || parsed <= 0.0 -> entryError = "Enter a valid amount greater than 0."
+                            parsed > MAX_AMOUNT_VALUE -> entryError = "Amount is too large."
+                            else -> {
+                                entryError = null
+                                val detected = detectCategory(cleanTitle, ui.customRules)
+                                if (detected != null) vm.commitExpense(cleanTitle, parsed, detected, false)
+                                else pendingExpense = cleanTitle to parsed
+                            }
                         }
                     }
                 )
@@ -194,8 +209,8 @@ private fun ExpenseTrackerApp(
         if (showCashDialog) {
             AddCashDialog(
                 onDismiss = { showCashDialog = false },
-                onAddCash = { label, added ->
-                    vm.addCash(label, added)
+                onAddCash = { label, added, ts ->
+                    vm.addCash(label, added, ts)
                     showCashDialog = false
                 }
             )
@@ -204,8 +219,8 @@ private fun ExpenseTrackerApp(
             EditExpenseDialog(
                 entry = target,
                 onDismiss = { editingLog = null },
-                onSaveEdit = { newTitle, newAmount, newCategory ->
-                    vm.editEntry(target, newTitle, newAmount, newCategory)
+                onSaveEdit = { newTitle, newAmount, newCategory, newTs ->
+                    vm.editEntry(target, newTitle, newAmount, newCategory, newTs)
                     editingLog = null
                 },
                 onDeleteEntry = {
@@ -225,14 +240,25 @@ private fun ExpenseTrackerApp(
                 onDismiss = { pendingRestore = null }
             )
         }
+        if (showRulesDialog) {
+            CustomRulesDialog(
+                rules = ui.customRules,
+                onDeleteRule = vm::deleteCustomRule,
+                onDismiss = { showRulesDialog = false }
+            )
+        }
         if (showSettingsDialog) {
             SettingsDialog(
                 isDarkMode = ui.isDarkMode,
                 dailyDeduction = ui.dailyDeduction,
+                monthlyBudget = ui.monthlyBudget,
+                customRulesCount = ui.customRules.size,
                 selectedDateKey = ui.selectedDateKey,
                 expenses = ui.expenses,
                 onToggleDarkMode = vm::toggleDarkMode,
                 onSaveDailyDeduction = vm::saveDailyDeduction,
+                onSaveMonthlyBudget = vm::saveMonthlyBudget,
+                onOpenCustomRules = { showSettingsDialog = false; showRulesDialog = true },
                 onSelectDateKey = vm::onSelectDateKey,
                 onOpenTutorial = { showSettingsDialog = false; showTutorialDialog = true },
                 onShowWhatsNew = { showSettingsDialog = false; showWhatsNewDialog = true },
