@@ -13,6 +13,7 @@ import java.util.Locale
 
 private val DATE_KEY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 private val MONTH_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+private val MONTH_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM", Locale.getDefault())
 private val DATE_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.getDefault())
 private val LOG_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM dd, hh:mm a", Locale.getDefault())
 
@@ -68,10 +69,10 @@ internal fun isNewerVersion(latest: String, current: String): Boolean {
 }
 
 internal fun defaultWhatsNewNotes(): String = """
-    • Spending Summary Charts: Donut, Pie & Bar views with Cash In preview.
-    • Monthly Budget & Custom Rules: Track monthly limits and manage saved keywords.
-    • Backdating & Validation: Pick any date on entries and get clear input feedback.
-    • Verified Updates & Safer Exports: Signed APK checks and formula-safe CSV export.
+    • Room-Synced Balance & Undo: Transactional balance updates, Undo on delete, and auto-snapshots.
+    • Per-Category Budgets & Recurring Bills: Set category limits and daily/weekly/monthly bills.
+    • Home Widget & Shortcuts: Check balance on your home screen and jump straight to Add Expense/Cash.
+    • CSV Import & Month Trends: Import CSV logs and view Month-over-Month spending trends.
 """.trimIndent()
 
 internal fun readSafeDouble(prefs: SharedPreferences, key: String, fallback: Double): Double = try {
@@ -81,14 +82,22 @@ internal fun readSafeDouble(prefs: SharedPreferences, key: String, fallback: Dou
     fallback
 }
 
+internal fun advanceDueEpochDay(currentEpochDay: Long, frequency: RecurringFrequency): Long {
+    val d = LocalDate.ofEpochDay(currentEpochDay)
+    return when (frequency) {
+        RecurringFrequency.DAILY -> d.plusDays(1)
+        RecurringFrequency.WEEKLY -> d.plusWeeks(1)
+        RecurringFrequency.MONTHLY -> d.plusMonths(1)
+    }.toEpochDay()
+}
+
 internal fun buildMissedDailyDeductions(
-    prefs: SharedPreferences,
+    lastDayStr: String?,
     dailyDeduction: Double
 ): Pair<Double, List<ExpenseLog>> {
     if (dailyDeduction <= 0.0 || !dailyDeduction.isFinite()) return 0.0 to emptyList()
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val lastDayStr = try { prefs.getString(KEY_LAST_DEDUCT_DAY, null) } catch (_: ClassCastException) { null }
     val lastDate = lastDayStr?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return 0.0 to emptyList()
     val daysElapsed = ChronoUnit.DAYS.between(lastDate, today).coerceIn(0L, 365L)
     if (daysElapsed <= 0L) return 0.0 to emptyList()
@@ -129,6 +138,19 @@ internal fun computeMonthSpent(expenses: List<ExpenseLog>): Double {
     return expenses.sumOf { if (!it.isIncome && it.timestamp >= startOfMonth) it.amount else 0.0 }
 }
 
+internal fun computeCategorySpentThisMonth(expenses: List<ExpenseLog>): Map<String, Double> {
+    val zone = ZoneId.systemDefault()
+    val startOfMonth = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val map = LinkedHashMap<String, Double>()
+    for (entry in expenses) {
+        if (!entry.isIncome && entry.timestamp >= startOfMonth && entry.amount > 0.0) {
+            val cat = sanitizeCategory(entry.category)
+            map[cat] = (map[cat] ?: 0.0) + entry.amount
+        }
+    }
+    return map
+}
+
 internal fun computeCategoryTotals(expenses: List<ExpenseLog>): List<Pair<String, Double>> {
     val sums = LinkedHashMap<String, Double>()
     expenses.forEach { entry ->
@@ -138,6 +160,22 @@ internal fun computeCategoryTotals(expenses: List<ExpenseLog>): List<Pair<String
         }
     }
     return sums.entries.map { it.key to it.value }.sortedByDescending { it.second }
+}
+
+internal fun computeMonthlyTrends(expenses: List<ExpenseLog>, monthsBack: Int = 6): List<MonthTrendPoint> {
+    val currentYm = YearMonth.now()
+    val grouped = HashMap<String, Pair<Double, Double>>()
+    for (e in expenses) {
+        val key = toMonthKey(e.timestamp)
+        val cur = grouped[key] ?: (0.0 to 0.0)
+        grouped[key] = if (e.isIncome) (cur.first to cur.second + e.amount) else (cur.first + e.amount to cur.second)
+    }
+    return ((monthsBack - 1) downTo 0).map { offset ->
+        val ym = currentYm.minusMonths(offset.toLong())
+        val key = ym.toString()
+        val totals = grouped[key] ?: (0.0 to 0.0)
+        MonthTrendPoint(key, ym.format(MONTH_SHORT_FMT), totals.first, totals.second)
+    }
 }
 
 internal fun toDateKey(millis: Long): String =
@@ -160,6 +198,9 @@ internal fun formatDisplayDateKey(dateKey: String): String = try {
 } catch (_: Exception) {
     dateKey
 }
+
+internal fun formatEpochDay(epochDay: Long): String =
+    LocalDate.ofEpochDay(epochDay).format(DATE_DISPLAY_FMT)
 
 internal fun formatDate(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime().format(LOG_DATE_FMT)
