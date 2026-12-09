@@ -108,9 +108,7 @@ internal fun EditExpenseDialog(
                         DatePickerDialog(
                             context,
                             { _, y, m, d ->
-                                cal.set(Calendar.YEAR, y)
-                                cal.set(Calendar.MONTH, m)
-                                cal.set(Calendar.DAY_OF_MONTH, d)
+                                cal.set(y, m, d)
                                 timestampInput = cal.timeInMillis
                             },
                             cal.get(Calendar.YEAR),
@@ -214,9 +212,7 @@ internal fun AddCashDialog(
                         DatePickerDialog(
                             context,
                             { _, y, m, d ->
-                                cal.set(Calendar.YEAR, y)
-                                cal.set(Calendar.MONTH, m)
-                                cal.set(Calendar.DAY_OF_MONTH, d)
+                                cal.set(y, m, d)
                                 timestampInput = cal.timeInMillis
                             },
                             cal.get(Calendar.YEAR),
