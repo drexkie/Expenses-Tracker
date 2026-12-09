@@ -1,5 +1,6 @@
 package com.andrex.expensetracker
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,8 +9,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.util.Calendar
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -45,22 +48,15 @@ internal fun CategoryPickerDialog(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = rememberKeyword,
-                        onCheckedChange = { rememberKeyword = it }
-                    )
+                    Checkbox(checked = rememberKeyword, onCheckedChange = { rememberKeyword = it })
                     Text("Remember \"$title\" for next time", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSelectCategory(selectedCategory, rememberKeyword) }) {
-                Text("Save")
-            }
+            TextButton(onClick = { onSelectCategory(selectedCategory, rememberKeyword) }) { Text("Save") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -69,13 +65,16 @@ internal fun CategoryPickerDialog(
 internal fun EditExpenseDialog(
     entry: ExpenseLog,
     onDismiss: () -> Unit,
-    onSaveEdit: (String, Double, String) -> Unit,
+    onSaveEdit: (String, Double, String, Long) -> Unit,
     onDeleteEntry: () -> Unit
 ) {
+    val context = LocalContext.current
     var titleInput by remember(entry.id) { mutableStateOf(entry.title) }
     var amountInput by remember(entry.id) { mutableStateOf(String.format(Locale.US, "%.2f", entry.amount)) }
     var categoryInput by remember(entry.id) { mutableStateOf(entry.category) }
+    var timestampInput by remember(entry.id) { mutableLongStateOf(entry.timestamp) }
     var confirmDelete by remember(entry.id) { mutableStateOf(false) }
+    var errorMsg by remember(entry.id) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -87,7 +86,7 @@ internal fun EditExpenseDialog(
             ) {
                 OutlinedTextField(
                     value = titleInput,
-                    onValueChange = { titleInput = it },
+                    onValueChange = { errorMsg = null; titleInput = it.take(MAX_TITLE_LENGTH) },
                     label = { Text(if (entry.isIncome) "Source / Note" else "Item") },
                     singleLine = true
                 )
@@ -95,6 +94,7 @@ internal fun EditExpenseDialog(
                     value = amountInput,
                     onValueChange = { raw ->
                         if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            errorMsg = null
                             amountInput = raw
                         }
                     },
@@ -102,6 +102,26 @@ internal fun EditExpenseDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                OutlinedButton(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply { timeInMillis = timestampInput }
+                        DatePickerDialog(
+                            context,
+                            { _, y, m, d ->
+                                cal.set(Calendar.YEAR, y)
+                                cal.set(Calendar.MONTH, m)
+                                cal.set(Calendar.DAY_OF_MONTH, d)
+                                timestampInput = cal.timeInMillis
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Date: ${formatDate(timestampInput)}")
+                }
                 if (!entry.isIncome) {
                     Text("Category", style = MaterialTheme.typography.labelMedium)
                     FlowRow(
@@ -117,11 +137,11 @@ internal fun EditExpenseDialog(
                         }
                     }
                 }
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = RedExpense, style = MaterialTheme.typography.labelSmall)
+                }
                 if (!confirmDelete) {
-                    OutlinedButton(
-                        onClick = { confirmDelete = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Delete Entry", color = RedExpense)
                     }
                 } else {
@@ -140,26 +160,30 @@ internal fun EditExpenseDialog(
             TextButton(
                 onClick = {
                     val cleanTitle = titleInput.trim()
-                    val parsedAmount = amountInput.toDoubleOrNull() ?: entry.amount
-                    if (cleanTitle.isNotEmpty() && parsedAmount > 0.0) {
-                        onSaveEdit(cleanTitle, parsedAmount, categoryInput)
+                    val parsedAmount = amountInput.toDoubleOrNull()
+                    when {
+                        cleanTitle.isEmpty() -> errorMsg = "Title cannot be empty."
+                        parsedAmount == null || parsedAmount <= 0.0 -> errorMsg = "Enter an amount greater than 0."
+                        parsedAmount > MAX_AMOUNT_VALUE -> errorMsg = "Amount is too large."
+                        else -> onSaveEdit(cleanTitle, parsedAmount, categoryInput, timestampInput)
                     }
                 }
             ) { Text("Save") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
 @Composable
 internal fun AddCashDialog(
     onDismiss: () -> Unit,
-    onAddCash: (String, Double) -> Unit
+    onAddCash: (String, Double, Long) -> Unit
 ) {
+    val context = LocalContext.current
     var labelInput by remember { mutableStateOf("") }
     var cashInput by remember { mutableStateOf("") }
+    var timestampInput by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -168,7 +192,7 @@ internal fun AddCashDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = labelInput,
-                    onValueChange = { labelInput = it },
+                    onValueChange = { labelInput = it.take(MAX_TITLE_LENGTH) },
                     label = { Text("Source / Note (e.g. Salary)") },
                     singleLine = true
                 )
@@ -176,6 +200,7 @@ internal fun AddCashDialog(
                     value = cashInput,
                     onValueChange = { raw ->
                         if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            errorMsg = null
                             cashInput = raw
                         }
                     },
@@ -183,53 +208,69 @@ internal fun AddCashDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                OutlinedButton(
+                    onClick = {
+                        val cal = Calendar.getInstance().apply { timeInMillis = timestampInput }
+                        DatePickerDialog(
+                            context,
+                            { _, y, m, d ->
+                                cal.set(Calendar.YEAR, y)
+                                cal.set(Calendar.MONTH, m)
+                                cal.set(Calendar.DAY_OF_MONTH, d)
+                                timestampInput = cal.timeInMillis
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Date: ${formatDate(timestampInput)}")
+                }
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = RedExpense, style = MaterialTheme.typography.labelSmall)
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    val amt = cashInput.toDoubleOrNull() ?: 0.0
+                    val amt = cashInput.toDoubleOrNull()
                     val label = labelInput.trim().ifEmpty { "Cash Added" }
-                    if (amt > 0.0) onAddCash(label, amt)
+                    when {
+                        amt == null || amt <= 0.0 -> errorMsg = "Enter an amount greater than 0."
+                        amt > MAX_AMOUNT_VALUE -> errorMsg = "Amount is too large."
+                        else -> onAddCash(label, amt, timestampInput)
+                    }
                 }
             ) { Text("Add") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
 @Composable
-internal fun WhatsNewDialog(
-    versionTag: String,
-    notes: String,
-    onDismiss: () -> Unit
-) {
+internal fun WhatsNewDialog(versionTag: String, notes: String, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = onDismiss,
         title = { Text("What's New in $versionTag") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(notes, style = MaterialTheme.typography.bodyMedium)
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Got It") }
-        }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Got It") } }
     )
 }
 
 @Composable
-internal fun TutorialDialog(
-    versionTag: String,
-    onFinish: () -> Unit
-) {
+internal fun TutorialDialog(versionTag: String, onFinish: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val steps = listOf(
         "1. Add Cash & Expenses" to "Tap '+ Cash' at the top right to add funds, or enter an item name and ₱ amount to log expenses.",
-        "2. Search, Filter & Charts" to "Search by item name, pick any month, filter by category chips, or tap the chart icon for Donut & Bar summaries.",
-        "3. Backup & Updates ($versionTag)" to "Back up or restore JSON files, export CSV for Excel, and install app updates right inside Settings."
+        "2. Search, Filter & Budgets" to "Search by item, pick any month, set a monthly budget in Settings, or tap the chart icon for summaries.",
+        "3. Backup & Updates ($versionTag)" to "Back up or restore JSON files, export CSV for Excel, and install verified updates right inside Settings."
     )
     AlertDialog(
         onDismissRequest = onFinish,
@@ -240,8 +281,6 @@ internal fun TutorialDialog(
                 Text(if (step < steps.lastIndex) "Next" else "Finish")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onFinish) { Text("Skip") }
-        }
+        dismissButton = { TextButton(onClick = onFinish) { Text("Skip") } }
     )
 }
