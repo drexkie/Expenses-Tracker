@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 
 @Composable
@@ -164,14 +165,24 @@ internal fun RecurringBillsDialog(
                 OutlinedButton(
                     onClick = {
                         val cur = LocalDate.ofEpochDay(dueEpochDay)
+                        val minMillis = LocalDate.now().minusYears(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                         DatePickerDialog(
                             context,
                             { _, y, m, d -> dueEpochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
                             cur.year, cur.monthValue - 1, cur.dayOfMonth
-                        ).show()
+                        ).apply {
+                            datePicker.minDate = minMillis
+                        }.show()
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Next Due Date: ${formatEpochDay(dueEpochDay)}") }
+                if (dueEpochDay <= LocalDate.now().toEpochDay() && (editingId == null || editingEnabled)) {
+                    Text(
+                        "Due today or earlier — saving will log & deduct due bill(s) immediately.",
+                        color = AmberWarning,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CATEGORIES.forEach { cat ->
