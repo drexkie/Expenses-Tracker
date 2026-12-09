@@ -151,9 +151,9 @@ jobs:
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleRelease
+            ./gradlew testDebugUnitTest assembleRelease
           else
-            gradle assembleRelease --no-daemon
+            gradle testDebugUnitTest assembleRelease --no-daemon
           fi
 
       - name: Rename APK to Moxie-Ledger.apk
