@@ -1,6 +1,5 @@
 package com.andrex.expensetracker
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,11 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -26,12 +20,6 @@ import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlin.math.abs
-
-private enum class ChartType(val label: String) {
-    DONUT("Donut"),
-    PIE("Pie"),
-    BAR("Bar")
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -70,6 +58,7 @@ internal fun CategorySummaryDialog(
     }
 
     val categoryTotals = remember(scopedLogs) { computeCategoryTotals(scopedLogs) }
+    val monthlyTrends = remember(expenses) { computeMonthlyTrends(expenses) }
     val totalSpent = remember(categoryTotals) { categoryTotals.sumOf { it.second } }
     val totalAdded = remember(scopedLogs) { scopedLogs.filter { it.isIncome }.sumOf { it.amount } }
     val netFlow = totalAdded - totalSpent
@@ -93,51 +82,32 @@ internal fun CategorySummaryDialog(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    periods.forEach { (key, label) ->
-                        FilterChip(
-                            selected = selectedPeriod == key,
-                            onClick = { selectedPeriod = key },
-                            label = { Text(label) }
-                        )
+                if (chartType != ChartType.TREND) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        periods.forEach { (key, label) ->
+                            FilterChip(selected = selectedPeriod == key, onClick = { selectedPeriod = key }, label = { Text(label) })
+                        }
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ChartType.entries.forEach { mode ->
                         FilterChip(
                             selected = chartType == mode,
                             onClick = { chartType = mode },
-                            label = {
-                                Text(
-                                    text = mode.label,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
 
-                if (chartItems.isEmpty() || chartTotal <= 0.005) {
+                if (chartType == ChartType.TREND) {
+                    MonthlyTrendView(trends = monthlyTrends, trackColor = trackColor)
+                } else if (chartItems.isEmpty() || chartTotal <= 0.005) {
                     EmptyChartState(chartType = chartType, trackColor = trackColor)
                 } else {
                     if (chartType == ChartType.DONUT || chartType == ChartType.PIE) {
-                        CircularSummaryChart(
-                            items = chartItems,
-                            total = chartTotal,
-                            isDonut = chartType == ChartType.DONUT,
-                            isCashInOnly = isCashInOnly,
-                            trackColor = trackColor
-                        )
+                        CircularSummaryChart(chartItems, chartTotal, chartType == ChartType.DONUT, isCashInOnly, trackColor)
                     }
-
                     val maxAmount = chartItems.first().second.coerceAtLeast(0.01)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         chartItems.forEach { (category, amount) ->
@@ -145,40 +115,25 @@ internal fun CategorySummaryDialog(
                             val barFraction = (amount / maxAmount).toFloat().coerceIn(0f, 1f)
                             val color = categoryColor(category)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(category, fontWeight = FontWeight.Medium)
                                     }
-                                    Text(
-                                        text = String.format(Locale.US, "₱%,.2f (%.1f%%)", amount, pct),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Text(String.format(Locale.US, "₱%,.2f (%.1f%%)", amount, pct), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                 }
                                 if (chartType == ChartType.BAR) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().height(10.dp)
-                                            .clip(RoundedCornerShape(5.dp)).background(trackColor)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth(barFraction).fillMaxHeight()
-                                                .clip(RoundedCornerShape(5.dp)).background(color)
-                                        )
+                                    Box(modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(trackColor)) {
+                                        Box(modifier = Modifier.fillMaxWidth(barFraction).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(color))
                                     }
                                 }
                             }
                         }
                     }
-
                     if (isCashInOnly) {
                         Text(
-                            text = "No expenses logged yet—showing Cash In. Add an expense on the home screen to see spending categories.",
+                            text = "No expenses logged yet—showing Cash In.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -189,18 +144,8 @@ internal fun CategorySummaryDialog(
 
                 HorizontalDivider()
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    SummaryTotalColumn(
-                        label = "Cash In",
-                        value = if (totalAdded > 0.005) String.format(Locale.US, "+₱%,.2f", totalAdded) else "₱0.00",
-                        color = if (totalAdded > 0.005) GreenPositive else neutralColor,
-                        alignment = Alignment.Start
-                    )
-                    SummaryTotalColumn(
-                        label = "Spent",
-                        value = if (totalSpent > 0.005) String.format(Locale.US, "-₱%,.2f", totalSpent) else "₱0.00",
-                        color = if (totalSpent > 0.005) RedExpense else neutralColor,
-                        alignment = Alignment.CenterHorizontally
-                    )
+                    SummaryTotalColumn("Cash In", if (totalAdded > 0.005) String.format(Locale.US, "+₱%,.2f", totalAdded) else "₱0.00", if (totalAdded > 0.005) GreenPositive else neutralColor, Alignment.Start)
+                    SummaryTotalColumn("Spent", if (totalSpent > 0.005) String.format(Locale.US, "-₱%,.2f", totalSpent) else "₱0.00", if (totalSpent > 0.005) RedExpense else neutralColor, Alignment.CenterHorizontally)
                     SummaryTotalColumn(
                         label = "Net",
                         value = when {
@@ -221,126 +166,4 @@ internal fun CategorySummaryDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
-}
-
-@Composable
-private fun CircularSummaryChart(
-    items: List<Pair<String, Double>>,
-    total: Double,
-    isDonut: Boolean,
-    isCashInOnly: Boolean,
-    trackColor: Color
-) {
-    Box(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(168.dp)) {
-            if (isDonut) {
-                val strokePx = 28.dp.toPx()
-                val diameter = size.minDimension - strokePx
-                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-                drawCircle(color = trackColor, radius = diameter / 2f, style = Stroke(width = strokePx))
-                if (items.size == 1) {
-                    drawCircle(color = categoryColor(items.first().first), radius = diameter / 2f, style = Stroke(width = strokePx))
-                } else {
-                    var startAngle = -90f
-                    items.forEach { (category, amount) ->
-                        val sweep = ((amount / total) * 360.0).toFloat()
-                        drawArc(
-                            color = categoryColor(category),
-                            startAngle = startAngle,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = Size(diameter, diameter),
-                            style = Stroke(width = strokePx, cap = StrokeCap.Butt)
-                        )
-                        startAngle += sweep
-                    }
-                }
-            } else {
-                val diameter = size.minDimension
-                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-                if (items.size == 1) {
-                    drawCircle(color = categoryColor(items.first().first), radius = diameter / 2f)
-                } else {
-                    var startAngle = -90f
-                    items.forEach { (category, amount) ->
-                        val sweep = ((amount / total) * 360.0).toFloat()
-                        drawArc(
-                            color = categoryColor(category),
-                            startAngle = startAngle,
-                            sweepAngle = sweep,
-                            useCenter = true,
-                            topLeft = topLeft,
-                            size = Size(diameter, diameter)
-                        )
-                        startAngle += sweep
-                    }
-                }
-            }
-        }
-        if (isDonut) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (isCashInOnly) "Cash In" else "Total Spent", style = MaterialTheme.typography.labelSmall)
-                Text(
-                    text = String.format(Locale.US, "₱%,.2f", total),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isCashInOnly) GreenPositive else RedExpense
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyChartState(chartType: ChartType, trackColor: Color) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (chartType == ChartType.BAR) {
-            Box(modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(trackColor))
-        } else {
-            Box(contentAlignment = Alignment.Center) {
-                Canvas(modifier = Modifier.size(132.dp)) {
-                    if (chartType == ChartType.DONUT) {
-                        val strokePx = 22.dp.toPx()
-                        drawCircle(color = trackColor, radius = (size.minDimension - strokePx) / 2f, style = Stroke(width = strokePx))
-                    } else {
-                        drawCircle(color = trackColor, radius = size.minDimension / 2f)
-                    }
-                }
-                Text("₱0.00", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Text(
-            text = "No expenses recorded for this period yet.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun SummaryTotalColumn(
-    label: String,
-    value: String,
-    color: Color,
-    alignment: Alignment.Horizontal,
-    bold: Boolean = false
-) {
-    Column(horizontalAlignment = alignment) {
-        Text(label, style = MaterialTheme.typography.labelSmall)
-        Text(
-            text = value,
-            color = color,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
 }
