@@ -10,19 +10,25 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+class DailyReviewWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
 
-    override fun doWork(): Result {
-        MoxieWidgetProvider.refreshAll(applicationContext)
+    override suspend fun doWork(): Result {
+        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val db = ExpenseDatabase.getInstance(applicationContext)
+        val meta = LedgerMaintenance.initializeAndProcessDue(applicationContext, prefs, db)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
@@ -31,15 +37,8 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
             if (!granted) return Result.success()
         }
 
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val db = ExpenseDatabase.getInstance(applicationContext)
-        val expenses = if (prefs.getBoolean(KEY_MIGRATED_ROOM, false)) {
-            db.expenseDao().getAllBlocking().map { it.toExpenseLog() }
-        } else {
-            loadExpenses(prefs)
-        }
-        val balance = db.ledgerMetaDao().getMetaBlocking()?.totalBalance
-            ?: readSafeDouble(prefs, KEY_BALANCE, 0.0)
+        val expenses = db.expenseDao().getAllBlocking().map { it.toExpenseLog() }
+        val balance = meta.totalBalance
         val todayKey = toDateKey(System.currentTimeMillis())
         val todayLogs = expenses.filter { toDateKey(it.timestamp) == todayKey }
         val todaySpent = todayLogs.filter { !it.isIncome }.sumOf { it.amount }
