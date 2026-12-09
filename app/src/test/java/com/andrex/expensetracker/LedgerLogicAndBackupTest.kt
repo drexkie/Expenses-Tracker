@@ -135,4 +135,12 @@ class LedgerLogicAndBackupTest {
         assertEquals(120.0, state.activeBannerInfo?.second?.first ?: 0.0, 0.001)
         assertEquals(0.0, state.activeBannerInfo?.second?.second ?: 0.0, 0.001)
     }
+
+    @Test
+    fun nextPositiveId_isStrictlyMonotonicAcrossRapidCalls() {
+        val ids = (1..1_000).map { nextPositiveId() }
+        assertTrue(ids.all { it > 0L })
+        assertEquals(1_000, ids.toSet().size)
+        assertTrue(ids.zipWithNext().all { (a, b) -> b > a })
+    }
 }
