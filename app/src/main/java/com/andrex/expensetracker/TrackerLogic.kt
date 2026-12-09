@@ -43,6 +43,8 @@ private val KEYWORD_PATTERNS: List<Pair<String, List<Regex>>> = listOf(
     cat to words.map { kw -> Regex("\\b${Regex.escape(kw)}\\b") }
 }
 
+internal fun nextPositiveId(): Long = (System.nanoTime() and Long.MAX_VALUE).coerceAtLeast(1L)
+
 internal fun detectCategory(title: String, customRules: Map<String, String>): String? {
     val clean = title.trim().lowercase(Locale.US)
     customRules[clean]?.let { saved ->
@@ -102,7 +104,7 @@ internal fun buildMissedDailyDeductions(
     val daysElapsed = ChronoUnit.DAYS.between(lastDate, today).coerceIn(0L, 365L)
     if (daysElapsed <= 0L) return 0.0 to emptyList()
 
-    val baseId = kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L)
+    val baseId = nextPositiveId()
     val nowMillis = System.currentTimeMillis()
     val missedEntries = (daysElapsed downTo 1L).map { offset ->
         val entryDate = lastDate.plusDays(offset)
@@ -110,6 +112,75 @@ internal fun buildMissedDailyDeductions(
         ExpenseLog(baseId + offset, "Daily Auto-Deduction", dailyDeduction, "Bills", ts, isIncome = false)
     }
     return (dailyDeduction * daysElapsed) to missedEntries
+}
+
+internal fun buildTrackerUiState(
+    list: List<ExpenseLog>,
+    isDarkMode: Boolean,
+    totalBalance: Double,
+    dailyDeduction: Double,
+    monthlyBudget: Double,
+    catBudgets: Map<String, Double>,
+    bills: List<RecurringBill>,
+    rules: Map<String, String>,
+    filter: FilterState
+): TrackerUiState {
+    val q = filter.searchQuery.trim().lowercase(Locale.US)
+    val filtered = list.filter { entry ->
+        val matchesDate = filter.selectedDateKey == null || toDateKey(entry.timestamp) == filter.selectedDateKey
+        val matchesMonth = filter.selectedMonthKey == null || toMonthKey(entry.timestamp) == filter.selectedMonthKey
+        val matchesCat = when (filter.selectedFilter) {
+            "All" -> true
+            "Cash In" -> entry.isIncome
+            else -> !entry.isIncome && entry.category == filter.selectedFilter
+        }
+        val matchesSearch = q.isEmpty() ||
+            entry.title.lowercase(Locale.US).contains(q) ||
+            entry.category.lowercase(Locale.US).contains(q)
+        matchesDate && matchesMonth && matchesCat && matchesSearch
+    }
+    val hasActiveFilter = filter.selectedDateKey != null || filter.selectedMonthKey != null ||
+        filter.selectedFilter != "All" || q.isNotEmpty()
+    val banner = if (hasActiveFilter) {
+        val parts = buildList {
+            filter.selectedDateKey?.let { add(formatDisplayDateKey(it)) }
+            filter.selectedMonthKey?.let { add(formatDisplayMonthKey(it)) }
+            if (filter.selectedFilter != "All") add(filter.selectedFilter)
+            if (q.isNotEmpty()) add("\"${filter.searchQuery.trim()}\"")
+        }
+        val spentSum = filtered.filter { !it.isIncome }.sumOf { it.amount }
+        val addedSum = filtered.filter { it.isIncome }.sumOf { it.amount }
+        "Filter: ${parts.joinToString(" • ")}" to (spentSum to addedSum)
+    } else null
+    val emptyMsg = when {
+        filter.searchQuery.isNotBlank() -> "No logs matching \"${filter.searchQuery.trim()}\"."
+        filter.selectedDateKey != null -> "No logs recorded on ${formatDisplayDateKey(filter.selectedDateKey)}."
+        filter.selectedMonthKey != null -> "No logs recorded in ${formatDisplayMonthKey(filter.selectedMonthKey)}."
+        filter.selectedFilter == "Cash In" -> "No Cash In entries found."
+        filter.selectedFilter != "All" -> "No ${filter.selectedFilter} expenses found."
+        else -> "No logs yet. Add your first expense above."
+    }
+    return TrackerUiState(
+        isDarkMode = isDarkMode,
+        totalBalance = totalBalance,
+        dailyDeduction = dailyDeduction,
+        monthlyBudget = monthlyBudget,
+        categoryBudgets = catBudgets,
+        categorySpentThisMonth = computeCategorySpentThisMonth(list),
+        recurringBills = bills,
+        customRules = rules,
+        expenses = list,
+        filteredExpenses = filtered,
+        availableMonths = availableMonthKeys(list),
+        periodTotals = computePeriodTotals(list),
+        monthSpent = computeMonthSpent(list),
+        activeBannerInfo = banner,
+        emptyMessage = emptyMsg,
+        searchQuery = filter.searchQuery,
+        selectedFilter = filter.selectedFilter,
+        selectedDateKey = filter.selectedDateKey,
+        selectedMonthKey = filter.selectedMonthKey
+    )
 }
 
 internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Double, Double> {
