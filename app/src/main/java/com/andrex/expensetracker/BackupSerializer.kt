@@ -16,14 +16,24 @@ import kotlin.math.abs
 private val CSV_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 private val CSV_DATETIME_PARSERS = listOf(
     CSV_DATE_FMT,
+    DateTimeFormatter.ISO_LOCAL_DATE_TIME,
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US),
     DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm", Locale.US),
-    DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm", Locale.US)
+    DateTimeFormatter.ofPattern("yyyy/M/d HH:mm", Locale.US),
+    DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm", Locale.US),
+    DateTimeFormatter.ofPattern("M/d/yyyy HH:mm", Locale.US),
+    DateTimeFormatter.ofPattern("yyyy-MM-dd h:mm a", Locale.US),
+    DateTimeFormatter.ofPattern("MMM dd, yyyy h:mm a", Locale.US),
+    DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a", Locale.US)
 )
 private val CSV_DATE_ONLY_PARSERS = listOf(
     DateTimeFormatter.ISO_LOCAL_DATE,
     DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US),
-    DateTimeFormatter.ofPattern("MM/dd/yyyy", Locale.US)
+    DateTimeFormatter.ofPattern("yyyy/M/d", Locale.US),
+    DateTimeFormatter.ofPattern("MM/dd/yyyy", Locale.US),
+    DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US),
+    DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.US),
+    DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 )
 
 internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
@@ -198,7 +208,8 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
     if (raw.length > MAX_BACKUP_BYTES) error("CSV file is too large.")
     val lines = raw.removePrefix("\uFEFF").lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
     if (lines.isEmpty()) error("CSV file is empty.")
-    val startIdx = if (lines.first().lowercase(Locale.US).startsWith("date,")) 1 else 0
+    val firstCols = parseCsvRow(lines.first())
+    val startIdx = if (firstCols.firstOrNull()?.trim()?.equals("date", ignoreCase = true) == true) 1 else 0
     val zone = ZoneId.systemDefault()
     val seenCounts = HashMap<String, Int>()
     var netDelta = 0.0
@@ -210,7 +221,7 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
             val typeRaw = stripFormulaPrefix(cols[1]).lowercase(Locale.US)
             val rawAmt = stripFormulaPrefix(cols[4]).replace(",", "").toDoubleOrNull() ?: continue
             if (!rawAmt.isFinite() || rawAmt == 0.0 || abs(rawAmt) > MAX_AMOUNT_VALUE) continue
-            val isIncome = typeRaw.contains("income") || typeRaw.contains("cash") || (typeRaw.isEmpty() && rawAmt > 0.0)
+            val isIncome = typeRaw.contains("income") || typeRaw.contains("cash") || typeRaw.contains("deposit") || typeRaw.contains("credit") || (typeRaw.isEmpty() && rawAmt > 0.0)
             val absAmt = abs(rawAmt)
             val title = stripFormulaPrefix(cols[3]).trim().take(MAX_TITLE_LENGTH)
                 .ifEmpty { if (isIncome) "Cash Added" else "Imported Expense" }
@@ -234,6 +245,7 @@ private fun deterministicCsvId(seed: String): Long {
 
 private fun parseCsvDate(raw: String, zone: ZoneId): Long? {
     val clean = raw.trim()
+    runCatching { return Instant.parse(clean).toEpochMilli() }
     for (fmt in CSV_DATETIME_PARSERS) {
         runCatching { return LocalDateTime.parse(clean, fmt).atZone(zone).toInstant().toEpochMilli() }
     }
