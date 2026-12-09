@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
     override fun doWork(): Result {
+        MoxieWidgetProvider.refreshAll(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
@@ -65,7 +66,7 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
         )
 
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_ledger)
             .setContentTitle("10:00 PM Daily Money Review")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
@@ -94,7 +95,7 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 "Daily10PMReview",
-                ExistingPeriodicWorkPolicy.UPDATE,
+                ExistingPeriodicWorkPolicy.KEEP,
                 workRequest
             )
         }
