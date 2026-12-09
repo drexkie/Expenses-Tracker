@@ -19,30 +19,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.time.LocalDate
 import java.util.Locale
-
-internal data class TrackerUiState(
-    val isDarkMode: Boolean = true,
-    val totalBalance: Double = 0.0,
-    val dailyDeduction: Double = 0.0,
-    val customRules: Map<String, String> = emptyMap(),
-    val expenses: List<ExpenseLog> = emptyList(),
-    val filteredExpenses: List<ExpenseLog> = emptyList(),
-    val availableMonths: List<String> = emptyList(),
-    val periodTotals: Triple<Double, Double, Double> = Triple(0.0, 0.0, 0.0),
-    val activeBannerInfo: Pair<String, Pair<Double, Double>>? = null,
-    val emptyMessage: String = "No logs yet. Add your first expense above.",
-    val searchQuery: String = "",
-    val selectedFilter: String = "All",
-    val selectedDateKey: String? = null,
-    val selectedMonthKey: String? = null
-)
 
 private data class MetaState(
     val isDarkMode: Boolean,
     val totalBalance: Double,
     val dailyDeduction: Double,
+    val monthlyBudget: Double,
     val customRules: Map<String, String>
 )
 
@@ -57,6 +44,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val db = ExpenseDatabase.getInstance(application)
     private val dao = db.expenseDao()
+    private val writeMutex = Mutex()
 
     var itemTitle by mutableStateOf("")
         private set
@@ -68,13 +56,13 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             isDarkMode = prefs.getBoolean(KEY_DARK_MODE, true),
             totalBalance = readSafeDouble(prefs, KEY_BALANCE, 0.0),
             dailyDeduction = readSafeDouble(prefs, KEY_DAILY_DEDUCTION, 0.0),
+            monthlyBudget = readSafeDouble(prefs, KEY_MONTHLY_BUDGET, 0.0).coerceAtLeast(0.0),
             customRules = loadCustomRules(prefs)
         )
     )
     private val _filter = MutableStateFlow(FilterState())
 
-    private val expensesFlow = dao.observeAll()
-        .map { rows -> rows.map { it.toExpenseLog() } }
+    private val expensesFlow = dao.observeAll().map { rows -> rows.map { it.toExpenseLog() } }
 
     internal val uiState: StateFlow<TrackerUiState> = combine(expensesFlow, _meta, _filter) { list, meta, filter ->
         val q = filter.searchQuery.trim().lowercase(Locale.US)
@@ -111,11 +99,13 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             isDarkMode = meta.isDarkMode,
             totalBalance = meta.totalBalance,
             dailyDeduction = meta.dailyDeduction,
+            monthlyBudget = meta.monthlyBudget,
             customRules = meta.customRules,
             expenses = list,
             filteredExpenses = filtered,
             availableMonths = availableMonthKeys(list),
             periodTotals = computePeriodTotals(list),
+            monthSpent = computeMonthSpent(list),
             activeBannerInfo = banner,
             emptyMessage = emptyMsg,
             searchQuery = filter.searchQuery,
@@ -130,29 +120,32 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
             isDarkMode = _meta.value.isDarkMode,
             totalBalance = _meta.value.totalBalance,
             dailyDeduction = _meta.value.dailyDeduction,
+            monthlyBudget = _meta.value.monthlyBudget,
             customRules = _meta.value.customRules
         )
     )
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            if (!prefs.getBoolean(KEY_MIGRATED_ROOM, false)) {
-                val legacy = loadExpenses(prefs)
-                if (legacy.isNotEmpty()) {
-                    dao.insertAllIgnore(legacy.map { it.toEntity() })
+            writeMutex.withLock {
+                if (!prefs.getBoolean(KEY_MIGRATED_ROOM, false)) {
+                    val legacy = loadExpenses(prefs)
+                    if (legacy.isNotEmpty()) dao.insertAllIgnore(legacy.map { it.toEntity() })
+                    prefs.edit().putBoolean(KEY_MIGRATED_ROOM, true).apply()
                 }
-                prefs.edit().putBoolean(KEY_MIGRATED_ROOM, true).apply()
-            }
-            val (updatedBal, missedEntries) = applyDailyDeductionIfNeeded(prefs, emptyList())
-            if (missedEntries.isNotEmpty()) {
-                dao.insertAllIgnore(missedEntries.map { it.toEntity() })
-                val updated = _meta.updateAndGet { it.copy(totalBalance = updatedBal) }
-                saveMeta(updated)
+                val (totalDeducted, missedEntries) = buildMissedDailyDeductions(prefs, _meta.value.dailyDeduction)
+                if (missedEntries.isNotEmpty()) {
+                    db.withTransaction { dao.insertAllIgnore(missedEntries.map { it.toEntity() }) }
+                    val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance - totalDeducted) }
+                    saveMeta(updated, LocalDate.now().toString())
+                } else {
+                    prefs.edit().putString(KEY_LAST_DEDUCT_DAY, LocalDate.now().toString()).apply()
+                }
             }
         }
     }
 
-    fun onTitleChange(value: String) { itemTitle = value }
+    fun onTitleChange(value: String) { itemTitle = value.take(MAX_TITLE_LENGTH) }
     fun onAmountChange(value: String) { itemAmount = value }
     fun onSearchChange(value: String) { _filter.update { it.copy(searchQuery = value) } }
     fun onSelectFilter(category: String) { _filter.update { it.copy(selectedFilter = category) } }
@@ -166,104 +159,161 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         _filter.update { it.copy(selectedDateKey = null, selectedMonthKey = null) }
     }
 
-    fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean) {
-        val entry = ExpenseLog(System.nanoTime(), title, amount, category, System.currentTimeMillis(), false)
-        val updated = _meta.updateAndGet { cur ->
-            val rules = if (rememberRule) cur.customRules + (title.lowercase(Locale.US) to category) else cur.customRules
-            cur.copy(totalBalance = cur.totalBalance - amount, customRules = rules)
-        }
+    fun commitExpense(
+        title: String,
+        amount: Double,
+        category: String,
+        rememberRule: Boolean,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
+        val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
+        val safeCategory = sanitizeCategory(category)
+        if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
+
+        val entry = ExpenseLog(System.nanoTime(), cleanTitle, amount, safeCategory, timestamp, false)
         itemTitle = ""
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
-            dao.insert(entry.toEntity())
-            saveMeta(updated)
+            writeMutex.withLock {
+                dao.insert(entry.toEntity())
+                val updated = _meta.updateAndGet { cur ->
+                    val rules = if (rememberRule) cur.customRules + (cleanTitle.lowercase(Locale.US) to safeCategory) else cur.customRules
+                    cur.copy(totalBalance = cur.totalBalance - amount, customRules = rules)
+                }
+                saveMeta(updated)
+            }
         }
     }
 
-    fun addCash(label: String, amount: Double) {
-        val entry = ExpenseLog(System.nanoTime(), label, amount, "Cash In", System.currentTimeMillis(), true)
-        val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + amount) }
+    fun addCash(label: String, amount: Double, timestamp: Long = System.currentTimeMillis()) {
+        val cleanLabel = label.trim().take(MAX_TITLE_LENGTH).ifEmpty { "Cash Added" }
+        if (!amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
+
+        val entry = ExpenseLog(System.nanoTime(), cleanLabel, amount, "Cash In", timestamp, true)
         viewModelScope.launch(Dispatchers.IO) {
-            dao.insert(entry.toEntity())
-            saveMeta(updated)
+            writeMutex.withLock {
+                dao.insert(entry.toEntity())
+                val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + amount) }
+                saveMeta(updated)
+            }
         }
     }
 
-    fun editEntry(target: ExpenseLog, newTitle: String, newAmount: Double, newCategory: String) {
+    fun editEntry(target: ExpenseLog, newTitle: String, newAmount: Double, newCategory: String, newTimestamp: Long) {
+        val cleanTitle = newTitle.trim().take(MAX_TITLE_LENGTH)
+        if (cleanTitle.isEmpty() || !newAmount.isFinite() || newAmount <= 0.0 || newAmount > MAX_AMOUNT_VALUE) return
+
         val diff = if (target.isIncome) newAmount - target.amount else target.amount - newAmount
         val edited = target.copy(
-            title = newTitle,
+            title = cleanTitle,
             amount = newAmount,
-            category = if (target.isIncome) "Cash In" else newCategory
+            category = if (target.isIncome) "Cash In" else sanitizeCategory(newCategory),
+            timestamp = newTimestamp
         )
-        val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + diff) }
         viewModelScope.launch(Dispatchers.IO) {
-            dao.update(edited.toEntity())
-            saveMeta(updated)
+            writeMutex.withLock {
+                dao.update(edited.toEntity())
+                val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + diff) }
+                saveMeta(updated)
+            }
         }
     }
 
     fun deleteEntry(target: ExpenseLog) {
         val delta = if (target.isIncome) -target.amount else target.amount
-        val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + delta) }
         viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteById(target.id)
-            saveMeta(updated)
+            writeMutex.withLock {
+                dao.deleteById(target.id)
+                val updated = _meta.updateAndGet { it.copy(totalBalance = it.totalBalance + delta) }
+                saveMeta(updated)
+            }
         }
     }
 
     fun toggleDarkMode(enabled: Boolean) {
-        val updated = _meta.updateAndGet { it.copy(isDarkMode = enabled) }
-        viewModelScope.launch(Dispatchers.IO) { saveMeta(updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val updated = _meta.updateAndGet { it.copy(isDarkMode = enabled) }
+                saveMeta(updated)
+            }
+        }
     }
 
     fun saveDailyDeduction(value: Double) {
-        val updated = _meta.updateAndGet { it.copy(dailyDeduction = value) }
-        viewModelScope.launch(Dispatchers.IO) { saveMeta(updated) }
+        val safeVal = value.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val updated = _meta.updateAndGet { it.copy(dailyDeduction = safeVal) }
+                saveMeta(updated, LocalDate.now().toString())
+            }
+        }
+    }
+
+    fun saveMonthlyBudget(value: Double) {
+        val safeVal = value.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val updated = _meta.updateAndGet { it.copy(monthlyBudget = safeVal) }
+                saveMeta(updated)
+            }
+        }
+    }
+
+    fun deleteCustomRule(keyword: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val updated = _meta.updateAndGet { it.copy(customRules = it.customRules - keyword) }
+                saveMeta(updated)
+            }
+        }
     }
 
     internal fun restoreBackup(payload: BackupPayload) {
-        val updated = _meta.updateAndGet {
-            it.copy(
-                totalBalance = payload.balance,
-                dailyDeduction = payload.dailyDeduction,
-                customRules = payload.customRules
-            )
-        }
         _filter.value = FilterState()
         viewModelScope.launch(Dispatchers.IO) {
-            db.withTransaction {
-                dao.deleteAll()
-                if (payload.expenses.isNotEmpty()) {
-                    dao.insertAllReplace(payload.expenses.map { it.toEntity() })
+            writeMutex.withLock {
+                db.withTransaction {
+                    dao.deleteAll()
+                    if (payload.expenses.isNotEmpty()) dao.insertAllReplace(payload.expenses.map { it.toEntity() })
                 }
+                val updated = _meta.updateAndGet {
+                    it.copy(
+                        totalBalance = payload.balance,
+                        dailyDeduction = payload.dailyDeduction,
+                        monthlyBudget = payload.monthlyBudget,
+                        customRules = payload.customRules
+                    )
+                }
+                saveMeta(updated, LocalDate.now().toString())
             }
-            saveMeta(updated)
         }
     }
 
     fun resetAll() {
-        val updated = _meta.updateAndGet {
-            it.copy(totalBalance = 0.0, dailyDeduction = 0.0, customRules = emptyMap())
-        }
         _filter.value = FilterState()
         itemTitle = ""
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteAll()
-            prefs.edit().remove(KEY_LAST_DEDUCT_DAY).remove(KEY_CUSTOM_RULES_JSON).apply()
-            saveMeta(updated)
+            writeMutex.withLock {
+                dao.deleteAll()
+                val updated = _meta.updateAndGet {
+                    it.copy(totalBalance = 0.0, dailyDeduction = 0.0, monthlyBudget = 0.0, customRules = emptyMap())
+                }
+                saveMeta(updated, LocalDate.now().toString())
+            }
         }
     }
 
-    private fun saveMeta(meta: MetaState) {
+    private fun saveMeta(meta: MetaState, deductDay: String? = null) {
         val rulesObj = JSONObject()
         meta.customRules.forEach { (k, v) -> rulesObj.put(k, v) }
-        prefs.edit()
+        val editor = prefs.edit()
             .putLong(KEY_BALANCE, meta.totalBalance.toBits())
             .putLong(KEY_DAILY_DEDUCTION, meta.dailyDeduction.toBits())
+            .putLong(KEY_MONTHLY_BUDGET, meta.monthlyBudget.toBits())
             .putBoolean(KEY_DARK_MODE, meta.isDarkMode)
             .putString(KEY_CUSTOM_RULES_JSON, rulesObj.toString())
-            .apply()
+        if (deductDay != null) editor.putString(KEY_LAST_DEDUCT_DAY, deductDay)
+        editor.commit()
     }
 }
