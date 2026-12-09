@@ -102,7 +102,7 @@ internal fun buildMissedDailyDeductions(
     val daysElapsed = ChronoUnit.DAYS.between(lastDate, today).coerceIn(0L, 365L)
     if (daysElapsed <= 0L) return 0.0 to emptyList()
 
-    val baseId = System.nanoTime()
+    val baseId = kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L)
     val nowMillis = System.currentTimeMillis()
     val missedEntries = (daysElapsed downTo 1L).map { offset ->
         val entryDate = lastDate.plusDays(offset)
@@ -116,34 +116,44 @@ internal fun computePeriodTotals(expenses: List<ExpenseLog>): Triple<Double, Dou
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
     val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
-    val startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        .atStartOfDay(zone).toInstant().toEpochMilli()
-    val startOfMonth = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val weekStartDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val startOfWeek = weekStartDate.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endOfWeek = weekStartDate.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val monthStartDate = today.withDayOfMonth(1)
+    val startOfMonth = monthStartDate.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endOfMonth = monthStartDate.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
     var todayNet = 0.0
     var weekNet = 0.0
     var monthNet = 0.0
     for (item in expenses) {
         val signed = if (item.isIncome) item.amount else -item.amount
-        if (item.timestamp >= startOfMonth) monthNet += signed
-        if (item.timestamp >= startOfWeek) weekNet += signed
-        if (item.timestamp >= startOfDay) todayNet += signed
+        if (item.timestamp >= startOfMonth && item.timestamp < endOfMonth) monthNet += signed
+        if (item.timestamp >= startOfWeek && item.timestamp < endOfWeek) weekNet += signed
+        if (item.timestamp >= startOfDay && item.timestamp < endOfDay) todayNet += signed
     }
     return Triple(todayNet, weekNet, monthNet)
 }
 
 internal fun computeMonthSpent(expenses: List<ExpenseLog>): Double {
     val zone = ZoneId.systemDefault()
-    val startOfMonth = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
-    return expenses.sumOf { if (!it.isIncome && it.timestamp >= startOfMonth) it.amount else 0.0 }
+    val monthStart = LocalDate.now(zone).withDayOfMonth(1)
+    val startOfMonth = monthStart.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endOfMonth = monthStart.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return expenses.sumOf {
+        if (!it.isIncome && it.timestamp >= startOfMonth && it.timestamp < endOfMonth) it.amount else 0.0
+    }
 }
 
 internal fun computeCategorySpentThisMonth(expenses: List<ExpenseLog>): Map<String, Double> {
     val zone = ZoneId.systemDefault()
-    val startOfMonth = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val monthStart = LocalDate.now(zone).withDayOfMonth(1)
+    val startOfMonth = monthStart.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endOfMonth = monthStart.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val map = LinkedHashMap<String, Double>()
     for (entry in expenses) {
-        if (!entry.isIncome && entry.timestamp >= startOfMonth && entry.amount > 0.0) {
+        if (!entry.isIncome && entry.timestamp >= startOfMonth && entry.timestamp < endOfMonth && entry.amount > 0.0) {
             val cat = sanitizeCategory(entry.category)
             map[cat] = (map[cat] ?: 0.0) + entry.amount
         }
