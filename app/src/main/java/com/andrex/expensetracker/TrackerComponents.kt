@@ -53,6 +53,8 @@ internal fun BalanceSummaryCard(
     periodTotals: Triple<Double, Double, Double>,
     monthlyBudget: Double,
     monthSpent: Double,
+    categoryBudgets: Map<String, Double>,
+    categorySpentThisMonth: Map<String, Double>,
     onOpenBudgets: () -> Unit
 ) {
     val neutral = MaterialTheme.colorScheme.onSurface
@@ -61,10 +63,38 @@ internal fun BalanceSummaryCard(
         totalBalance < -0.005 -> String.format(Locale.US, "-₱%,.2f", -totalBalance) to RedExpense
         else -> "₱0.00" to neutral
     }
+    val overCapCount = categoryBudgets.count { (cat, cap) -> cap > 0.0 && (categorySpentThisMonth[cat] ?: 0.0) > cap }
+    val nearCapCount = categoryBudgets.count { (cat, cap) ->
+        val spent = categorySpentThisMonth[cat] ?: 0.0
+        cap > 0.0 && spent <= cap && spent >= cap * 0.8
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text("Current Balance", style = MaterialTheme.typography.labelMedium)
-            Text(text = balText, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = balColor)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column {
+                    Text("Current Balance", style = MaterialTheme.typography.labelMedium)
+                    Text(text = balText, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = balColor)
+                }
+                val badgeText = when {
+                    overCapCount > 0 -> "$overCapCount Cap Exceeded"
+                    nearCapCount > 0 -> "$nearCapCount Cap ≥80%"
+                    categoryBudgets.isNotEmpty() -> "Category Caps (${categoryBudgets.size})"
+                    else -> "Category Caps"
+                }
+                val badgeColor = when {
+                    overCapCount > 0 -> RedExpense
+                    nearCapCount > 0 -> AmberWarning
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeColor,
+                    modifier = Modifier.clickable(onClick = onOpenBudgets).padding(vertical = 2.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 PeriodStat("Today", periodTotals.first, Alignment.Start)
@@ -81,7 +111,7 @@ internal fun BalanceSummaryCard(
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Monthly Budget (tap for category caps)", style = MaterialTheme.typography.labelSmall)
+                        Text("Monthly Budget", style = MaterialTheme.typography.labelSmall)
                         Text(
                             text = String.format(Locale.US, "₱%,.2f / ₱%,.2f", monthSpent, monthlyBudget),
                             style = MaterialTheme.typography.labelSmall,
@@ -236,7 +266,7 @@ internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onC
 @Composable
 internal fun CategoryFilterRow(selectedFilter: String, onSelectFilter: (String) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(listOf("All") + CATEGORIES) { cat ->
+        items(listOf("All", "Cash In") + CATEGORIES) { cat ->
             FilterChip(selected = selectedFilter == cat, onClick = { onSelectFilter(cat) }, label = { Text(cat) })
         }
     }
