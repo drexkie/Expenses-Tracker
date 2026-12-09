@@ -4,9 +4,12 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 private val CSV_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
@@ -26,15 +29,12 @@ private fun parseExpenseArray(arr: JSONArray): List<ExpenseLog> {
             while (!usedIds.add(id)) id += 1L
 
             val isIncome = obj.optBoolean("isIncome", false)
-            val rawTitle = obj.optString("title", "").trim().take(MAX_TITLE_LENGTH)
-            val title = rawTitle.ifEmpty { if (isIncome) "Cash Added" else "Expense" }
+            val title = obj.optString("title", "").trim().take(MAX_TITLE_LENGTH)
+                .ifEmpty { if (isIncome) "Cash Added" else "Expense" }
             val amount = obj.optDouble("amount", 0.0)
                 .takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
-            val rawCat = obj.optString("category", "Others")
-            val category = if (isIncome) "Cash In" else sanitizeCategory(rawCat)
-            val ts = obj.optLong("timestamp", System.currentTimeMillis())
-                .takeIf { it > 0L } ?: System.currentTimeMillis()
-
+            val category = if (isIncome) "Cash In" else sanitizeCategory(obj.optString("category", "Others"))
+            val ts = obj.optLong("timestamp", System.currentTimeMillis()).takeIf { it > 0L } ?: System.currentTimeMillis()
             add(ExpenseLog(id, title, amount, category, ts, isIncome))
         }
     }
@@ -76,11 +76,27 @@ internal fun exportBackupJson(
     dailyDeduction: Double,
     monthlyBudget: Double,
     expenses: List<ExpenseLog>,
-    customRules: Map<String, String>
+    customRules: Map<String, String>,
+    categoryBudgets: Map<String, Double> = emptyMap(),
+    recurringBills: List<RecurringBill> = emptyList()
 ): String {
     val rulesObj = JSONObject().apply { customRules.forEach { (k, v) -> put(k, v) } }
+    val catBudgetsObj = JSONObject().apply { categoryBudgets.forEach { (k, v) -> put(k, v) } }
+    val billsArr = JSONArray().apply {
+        recurringBills.forEach { b ->
+            put(JSONObject().apply {
+                put("id", b.id)
+                put("title", b.title)
+                put("amount", b.amount)
+                put("category", b.category)
+                put("frequency", b.frequency.name)
+                put("nextDueEpochDay", b.nextDueEpochDay)
+                put("enabled", b.enabled)
+            })
+        }
+    }
     return JSONObject().apply {
-        put("formatVersion", 2)
+        put("formatVersion", 3)
         put("appVersion", VERSION_TAG)
         put("exportedAt", System.currentTimeMillis())
         put("balance", balance)
@@ -88,6 +104,8 @@ internal fun exportBackupJson(
         put("monthlyBudget", monthlyBudget)
         put("expenses", encodeExpenseArray(expenses))
         put("customRules", rulesObj)
+        put("categoryBudgets", catBudgetsObj)
+        put("recurringBills", billsArr)
     }.toString(2)
 }
 
@@ -95,18 +113,15 @@ internal fun parseBackupJson(raw: String): Result<BackupPayload> = try {
     if (raw.length > MAX_BACKUP_BYTES) {
         Result.failure(IllegalArgumentException("Backup file is too large."))
     } else {
-        val root = JSONObject(raw.trim())
+        val root = JSONObject(raw.removePrefix("\uFEFF").trim())
         val arr = root.optJSONArray("expenses")
         if (arr == null) {
             Result.failure(IllegalArgumentException("Invalid backup file: missing 'expenses' list."))
         } else {
             val expenses = parseExpenseArray(arr).sortedByDescending { it.timestamp }
-            val balance = root.optDouble("balance", 0.0)
-                .takeIf { it.isFinite() && kotlin.math.abs(it) <= MAX_AMOUNT_VALUE } ?: 0.0
-            val dailyDeduction = root.optDouble("dailyDeduction", 0.0)
-                .takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
-            val monthlyBudget = root.optDouble("monthlyBudget", 0.0)
-                .takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+            val balance = root.optDouble("balance", 0.0).takeIf { it.isFinite() && abs(it) <= MAX_AMOUNT_VALUE } ?: 0.0
+            val daily = root.optDouble("dailyDeduction", 0.0).takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+            val budget = root.optDouble("monthlyBudget", 0.0).takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
             val rulesObj = root.optJSONObject("customRules")
             val rules = buildMap {
                 if (rulesObj != null) {
@@ -117,7 +132,34 @@ internal fun parseBackupJson(raw: String): Result<BackupPayload> = try {
                     }
                 }
             }
-            Result.success(BackupPayload(balance, dailyDeduction, monthlyBudget, expenses, rules))
+            val catObj = root.optJSONObject("categoryBudgets")
+            val catBudgets = buildMap {
+                if (catObj != null) {
+                    val keys = catObj.keys()
+                    while (keys.hasNext()) {
+                        val rawKey = keys.next()
+                        val cat = sanitizeCategory(rawKey)
+                        val lim = catObj.optDouble(rawKey, 0.0)
+                        if (lim.isFinite() && lim > 0.0 && lim <= MAX_AMOUNT_VALUE) put(cat, lim)
+                    }
+                }
+            }
+            val billsArr = root.optJSONArray("recurringBills")
+            val bills = buildList {
+                if (billsArr != null) {
+                    for (i in 0 until billsArr.length()) {
+                        val b = billsArr.optJSONObject(i) ?: continue
+                        val t = b.optString("title", "").trim().take(MAX_TITLE_LENGTH)
+                        val amt = b.optDouble("amount", 0.0)
+                        if (t.isEmpty() || !amt.isFinite() || amt <= 0.0 || amt > MAX_AMOUNT_VALUE) continue
+                        val freq = runCatching { RecurringFrequency.valueOf(b.optString("frequency", "MONTHLY")) }
+                            .getOrDefault(RecurringFrequency.MONTHLY)
+                        val due = b.optLong("nextDueEpochDay", LocalDate.now().toEpochDay())
+                        add(RecurringBill(0L, t, amt, sanitizeCategory(b.optString("category", "Bills")), freq, due, b.optBoolean("enabled", true)))
+                    }
+                }
+            }
+            Result.success(BackupPayload(balance, daily, budget, expenses, rules, catBudgets, bills))
         }
     }
 } catch (e: Exception) {
@@ -138,6 +180,70 @@ internal fun exportExpensesCsv(expenses: List<ExpenseLog>): String {
         }
     }
 }
+
+internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPayload> = runCatching {
+    if (raw.length > MAX_BACKUP_BYTES) error("CSV file is too large.")
+    val lines = raw.removePrefix("\uFEFF").lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
+    if (lines.isEmpty()) error("CSV file is empty.")
+    val startIdx = if (lines.first().lowercase(Locale.US).startsWith("date,")) 1 else 0
+    val zone = ZoneId.systemDefault()
+    val baseId = System.nanoTime()
+    var netDelta = 0.0
+    val entries = buildList {
+        for (i in startIdx until lines.size) {
+            val cols = parseCsvRow(lines[i])
+            if (cols.size < 5) continue
+            val ts = parseCsvDate(stripFormulaPrefix(cols[0]), zone) ?: continue
+            val typeRaw = stripFormulaPrefix(cols[1]).lowercase(Locale.US)
+            val rawAmt = stripFormulaPrefix(cols[4]).replace(",", "").toDoubleOrNull() ?: continue
+            if (!rawAmt.isFinite() || rawAmt == 0.0 || abs(rawAmt) > MAX_AMOUNT_VALUE) continue
+            val isIncome = typeRaw.contains("income") || typeRaw.contains("cash") || (typeRaw.isEmpty() && rawAmt > 0.0)
+            val absAmt = abs(rawAmt)
+            val title = stripFormulaPrefix(cols[3]).trim().take(MAX_TITLE_LENGTH)
+                .ifEmpty { if (isIncome) "Cash Added" else "Imported Expense" }
+            val cat = if (isIncome) "Cash In" else sanitizeCategory(stripFormulaPrefix(cols[2]))
+            add(ExpenseLog(baseId + i, title, absAmt, cat, ts, isIncome))
+            netDelta += if (isIncome) absAmt else -absAmt
+        }
+    }
+    if (entries.isEmpty()) error("No valid expense rows found in CSV (expected Date,Type,Category,Title,Amount).")
+    CsvImportPayload(fileName, entries, netDelta)
+}
+
+private fun parseCsvDate(raw: String, zone: ZoneId): Long? {
+    val clean = raw.trim()
+    runCatching { return LocalDateTime.parse(clean, CSV_DATE_FMT).atZone(zone).toInstant().toEpochMilli() }
+    runCatching { return LocalDate.parse(clean, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay(zone).toInstant().toEpochMilli() }
+    return null
+}
+
+private fun parseCsvRow(line: String): List<String> {
+    val result = mutableListOf<String>()
+    val cur = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        when {
+            ch == '"' && inQuotes && i + 1 < line.length && line[i + 1] == '"' -> {
+                cur.append('"')
+                i++
+            }
+            ch == '"' -> inQuotes = !inQuotes
+            ch == ',' && !inQuotes -> {
+                result.add(cur.toString())
+                cur.clear()
+            }
+            else -> cur.append(ch)
+        }
+        i++
+    }
+    result.add(cur.toString())
+    return result
+}
+
+private fun stripFormulaPrefix(v: String): String =
+    if (v.length >= 2 && v[0] == '\'' && v[1] in charArrayOf('=', '+', '-', '@', '\t', '\r')) v.substring(1) else v
 
 private fun csvEscape(value: String): String {
     val trimmed = value.trimStart()
