@@ -52,16 +52,17 @@ class MoxieWidgetProvider : AppWidgetProvider() {
             val balColor = if (balance < -0.005) Color.parseColor("#EF4444") else Color.parseColor("#22C55E")
             val spentText = String.format(Locale.US, "Today: -₱%,.2f", todaySpent)
 
+            val launchFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             val openAppIntent = PendingIntent.getActivity(
-                context, 10, Intent(context, MainActivity::class.java),
+                context, 10, Intent(context, MainActivity::class.java).apply { flags = launchFlags },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val addExpenseIntent = PendingIntent.getActivity(
-                context, 11, Intent(context, MainActivity::class.java).apply { action = ACTION_ADD_EXPENSE },
+                context, 11, Intent(context, MainActivity::class.java).apply { action = ACTION_ADD_EXPENSE; flags = launchFlags },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val addCashIntent = PendingIntent.getActivity(
-                context, 12, Intent(context, MainActivity::class.java).apply { action = ACTION_ADD_CASH },
+                context, 12, Intent(context, MainActivity::class.java).apply { action = ACTION_ADD_CASH; flags = launchFlags },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
