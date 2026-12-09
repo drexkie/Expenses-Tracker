@@ -11,19 +11,11 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Locale
-
-private data class FilterState(
-    val searchQuery: String = "",
-    val selectedFilter: String = "All",
-    val selectedDateKey: String? = null,
-    val selectedMonthKey: String? = null
-)
 
 class ExpenseViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -32,7 +24,6 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     private val metaDao = db.ledgerMetaDao()
     private val budgetDao = db.categoryBudgetDao()
     private val billDao = db.recurringBillDao()
-    private val writeMutex = Mutex()
 
     var itemTitle by mutableStateOf("")
         private set
@@ -68,62 +59,16 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val catBudgets = packed[2] as Map<String, Double>
         val bills = packed[3] as List<RecurringBill>
         val rules = packed[4] as Map<String, String>
-
-        val q = filter.searchQuery.trim().lowercase(Locale.US)
-        val filtered = list.filter { entry ->
-            val matchesDate = filter.selectedDateKey == null || toDateKey(entry.timestamp) == filter.selectedDateKey
-            val matchesMonth = filter.selectedMonthKey == null || toMonthKey(entry.timestamp) == filter.selectedMonthKey
-            val matchesCat = when (filter.selectedFilter) {
-                "All" -> true
-                "Cash In" -> entry.isIncome
-                else -> !entry.isIncome && entry.category == filter.selectedFilter
-            }
-            val matchesSearch = q.isEmpty() ||
-                entry.title.lowercase(Locale.US).contains(q) ||
-                entry.category.lowercase(Locale.US).contains(q)
-            matchesDate && matchesMonth && matchesCat && matchesSearch
-        }
-        val hasActiveFilter = filter.selectedDateKey != null || filter.selectedMonthKey != null ||
-            filter.selectedFilter != "All" || q.isNotEmpty()
-        val banner = if (hasActiveFilter) {
-            val parts = buildList {
-                filter.selectedDateKey?.let { add(formatDisplayDateKey(it)) }
-                filter.selectedMonthKey?.let { add(formatDisplayMonthKey(it)) }
-                if (filter.selectedFilter != "All") add(filter.selectedFilter)
-                if (q.isNotEmpty()) add("\"${filter.searchQuery.trim()}\"")
-            }
-            val spentSum = filtered.filter { !it.isIncome }.sumOf { it.amount }
-            val addedSum = filtered.filter { it.isIncome }.sumOf { it.amount }
-            "Filter: ${parts.joinToString(" • ")}" to (spentSum to addedSum)
-        } else null
-        val emptyMsg = when {
-            filter.searchQuery.isNotBlank() -> "No logs matching \"${filter.searchQuery.trim()}\"."
-            filter.selectedDateKey != null -> "No logs recorded on ${formatDisplayDateKey(filter.selectedDateKey)}."
-            filter.selectedMonthKey != null -> "No logs recorded in ${formatDisplayMonthKey(filter.selectedMonthKey)}."
-            filter.selectedFilter == "Cash In" -> "No Cash In entries found."
-            filter.selectedFilter != "All" -> "No ${filter.selectedFilter} expenses found."
-            else -> "No logs yet. Add your first expense above."
-        }
-        TrackerUiState(
+        buildTrackerUiState(
+            list = list,
             isDarkMode = meta.isDarkMode,
             totalBalance = meta.totalBalance,
             dailyDeduction = meta.dailyDeduction,
             monthlyBudget = meta.monthlyBudget,
-            categoryBudgets = catBudgets,
-            categorySpentThisMonth = computeCategorySpentThisMonth(list),
-            recurringBills = bills,
-            customRules = rules,
-            expenses = list,
-            filteredExpenses = filtered,
-            availableMonths = availableMonthKeys(list),
-            periodTotals = computePeriodTotals(list),
-            monthSpent = computeMonthSpent(list),
-            activeBannerInfo = banner,
-            emptyMessage = emptyMsg,
-            searchQuery = filter.searchQuery,
-            selectedFilter = filter.selectedFilter,
-            selectedDateKey = filter.selectedDateKey,
-            selectedMonthKey = filter.selectedMonthKey
+            catBudgets = catBudgets,
+            bills = bills,
+            rules = rules,
+            filter = filter
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -143,11 +88,9 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val todayStr = LocalDate.now().toString()
         if (lastMaintenanceDay == todayStr) return
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                if (lastMaintenanceDay != LocalDate.now().toString()) {
-                    LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
-                    lastMaintenanceDay = LocalDate.now().toString()
-                }
+            if (lastMaintenanceDay != LocalDate.now().toString()) {
+                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                lastMaintenanceDay = LocalDate.now().toString()
             }
         }
     }
@@ -169,13 +112,13 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val safeCategory = sanitizeCategory(category)
         if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
 
-        val entry = ExpenseLog(kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L), cleanTitle, amount, safeCategory, timestamp, false)
+        val entry = ExpenseLog(nextPositiveId(), cleanTitle, amount, safeCategory, timestamp, false)
         itemTitle = ""
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
                 db.withTransaction {
-                    val cur = currentMeta()
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
                     expenseDao.insert(entry.toEntity())
                     metaDao.upsert(cur.copy(totalBalance = cur.totalBalance - amount))
                 }
@@ -191,11 +134,11 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun addCash(label: String, amount: Double, timestamp: Long = System.currentTimeMillis()) {
         val cleanLabel = label.trim().take(MAX_TITLE_LENGTH).ifEmpty { "Cash Added" }
         if (!amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
-        val entry = ExpenseLog(kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L), cleanLabel, amount, "Cash In", timestamp, true)
+        val entry = ExpenseLog(nextPositiveId(), cleanLabel, amount, "Cash In", timestamp, true)
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
                 db.withTransaction {
-                    val cur = currentMeta()
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
                     expenseDao.insert(entry.toEntity())
                     metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + amount))
                 }
@@ -207,16 +150,24 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun editEntry(target: ExpenseLog, newTitle: String, newAmount: Double, newCategory: String, newTimestamp: Long) {
         val cleanTitle = newTitle.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !newAmount.isFinite() || newAmount <= 0.0 || newAmount > MAX_AMOUNT_VALUE) return
-        val diff = if (target.isIncome) newAmount - target.amount else target.amount - newAmount
-        val edited = target.copy(title = cleanTitle, amount = newAmount, category = if (target.isIncome) "Cash In" else sanitizeCategory(newCategory), timestamp = newTimestamp)
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
+                var changed = false
                 db.withTransaction {
-                    val cur = currentMeta()
-                    expenseDao.update(edited.toEntity())
+                    val existing = expenseDao.getByIdBlocking(target.id) ?: return@withTransaction
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                    val diff = if (existing.isIncome) newAmount - existing.amount else existing.amount - newAmount
+                    val edited = existing.copy(
+                        title = cleanTitle,
+                        amount = newAmount,
+                        category = if (existing.isIncome) "Cash In" else sanitizeCategory(newCategory),
+                        timestamp = newTimestamp
+                    )
+                    expenseDao.update(edited)
                     metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + diff))
+                    changed = true
                 }
-                MoxieWidgetProvider.refreshAll(getApplication())
+                if (changed) MoxieWidgetProvider.refreshAll(getApplication())
             }
         }
     }
@@ -225,13 +176,16 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         lastDeleted = target
         val delta = if (target.isIncome) -target.amount else target.amount
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
+                var deleted = false
                 db.withTransaction {
-                    val cur = currentMeta()
-                    expenseDao.deleteById(target.id)
-                    metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + delta))
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                    if (expenseDao.deleteById(target.id) > 0) {
+                        metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + delta))
+                        deleted = true
+                    }
                 }
-                MoxieWidgetProvider.refreshAll(getApplication())
+                if (deleted) MoxieWidgetProvider.refreshAll(getApplication())
             }
         }
     }
@@ -241,45 +195,63 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         lastDeleted = null
         val delta = if (target.isIncome) target.amount else -target.amount
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
+                var restored = false
                 db.withTransaction {
-                    val cur = currentMeta()
-                    expenseDao.insert(target.toEntity())
-                    metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + delta))
+                    if (expenseDao.getByIdBlocking(target.id) == null) {
+                        val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                        expenseDao.insert(target.toEntity())
+                        metaDao.upsert(cur.copy(totalBalance = cur.totalBalance + delta))
+                        restored = true
+                    }
                 }
-                MoxieWidgetProvider.refreshAll(getApplication())
+                if (restored) MoxieWidgetProvider.refreshAll(getApplication())
             }
         }
     }
 
     fun toggleDarkMode(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                metaDao.upsert(currentMeta().copy(isDarkMode = enabled))
+            LedgerMaintenance.ledgerMutex.withLock {
+                db.withTransaction {
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                    metaDao.upsert(cur.copy(isDarkMode = enabled))
+                }
                 prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
             }
         }
     }
 
     fun saveDailyDeduction(value: Double) {
-        val safeVal = value.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+        if (!value.isFinite() || value < 0.0 || value > MAX_AMOUNT_VALUE) return
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock { metaDao.upsert(currentMeta().copy(dailyDeduction = safeVal, lastDeductDay = LocalDate.now().toString())) }
+            LedgerMaintenance.ledgerMutex.withLock {
+                db.withTransaction {
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                    metaDao.upsert(cur.copy(dailyDeduction = value, lastDeductDay = LocalDate.now().toString()))
+                }
+            }
         }
     }
 
     fun saveMonthlyBudget(value: Double) {
-        val safeVal = value.takeIf { it.isFinite() && it >= 0.0 && it <= MAX_AMOUNT_VALUE } ?: 0.0
+        if (!value.isFinite() || value < 0.0 || value > MAX_AMOUNT_VALUE) return
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock { metaDao.upsert(currentMeta().copy(monthlyBudget = safeVal)) }
+            LedgerMaintenance.ledgerMutex.withLock {
+                db.withTransaction {
+                    val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                    metaDao.upsert(cur.copy(monthlyBudget = value))
+                }
+            }
         }
     }
 
     fun saveCategoryBudget(category: String, limit: Double) {
+        if (!limit.isFinite() || limit > MAX_AMOUNT_VALUE) return
         val safeCat = sanitizeCategory(category)
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                if (limit > 0.0 && limit.isFinite() && limit <= MAX_AMOUNT_VALUE) {
+            LedgerMaintenance.ledgerMutex.withLock {
+                if (limit > 0.0) {
                     budgetDao.upsert(CategoryBudgetEntity(safeCat, limit))
                 } else {
                     budgetDao.deleteByCategory(safeCat)
@@ -292,9 +264,9 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
                 billDao.upsert(RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, firstDueEpochDay, true))
-                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
             }
         }
     }
@@ -303,16 +275,16 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         val cleanTitle = bill.title.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !bill.amount.isFinite() || bill.amount <= 0.0 || bill.amount > MAX_AMOUNT_VALUE) return
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
                 billDao.upsert(bill.copy(title = cleanTitle, category = sanitizeCategory(bill.category)).toEntity())
-                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
             }
         }
     }
 
     internal fun toggleRecurringBill(bill: RecurringBill, enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
+            LedgerMaintenance.ledgerMutex.withLock {
                 var targetDay = bill.nextDueEpochDay
                 val todayEpoch = LocalDate.now().toEpochDay()
                 if (enabled && targetDay < todayEpoch) {
@@ -320,26 +292,28 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                 }
                 billDao.upsert(bill.copy(enabled = enabled, nextDueEpochDay = targetDay).toEntity())
                 if (enabled && targetDay == todayEpoch) {
-                    LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                    LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
                 }
             }
         }
     }
 
     fun deleteRecurringBill(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { writeMutex.withLock { billDao.deleteById(id) } }
+        viewModelScope.launch(Dispatchers.IO) {
+            LedgerMaintenance.ledgerMutex.withLock { billDao.deleteById(id) }
+        }
     }
 
     fun deleteCustomRule(keyword: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock { saveRules(_rules.updateAndGet { it - keyword }) }
+            LedgerMaintenance.ledgerMutex.withLock { saveRules(_rules.updateAndGet { it - keyword }) }
         }
     }
 
     internal fun importCsv(payload: CsvImportPayload, onResult: (Int, Int) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val (added, skipped) = writeMutex.withLock {
-                LedgerMaintenance.importCsvDeduped(getApplication(), db, payload)
+            val (added, skipped) = LedgerMaintenance.ledgerMutex.withLock {
+                LedgerMaintenance.importCsvDeduped(getApplication(), prefs, db, payload)
             }
             withContext(Dispatchers.Main) { onResult(added, skipped) }
         }
@@ -349,11 +323,12 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         lastDeleted = null
         _filter.value = FilterState()
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                LedgerMaintenance.restoreFromPayload(getApplication(), db, currentMeta(), _rules.value, payload)
+            LedgerMaintenance.ledgerMutex.withLock {
+                val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                LedgerMaintenance.restoreFromPayload(getApplication(), db, cur, _rules.value, payload)
                 _rules.value = payload.customRules
                 saveRules(payload.customRules)
-                LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
                 lastMaintenanceDay = LocalDate.now().toString()
             }
         }
@@ -365,16 +340,15 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         itemTitle = ""
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                LedgerMaintenance.resetLedger(getApplication(), db, currentMeta(), _rules.value)
+            LedgerMaintenance.ledgerMutex.withLock {
+                val cur = LedgerMaintenance.ensureSeededMetaLocked(prefs, db)
+                LedgerMaintenance.resetLedger(getApplication(), db, cur, _rules.value)
                 _rules.value = emptyMap()
                 saveRules(emptyMap())
                 lastMaintenanceDay = LocalDate.now().toString()
             }
         }
     }
-
-    private fun currentMeta(): LedgerMetaEntity = metaDao.getMetaBlocking() ?: LedgerMetaEntity(id = 1, seededFromPrefs = true)
 
     private fun saveRules(rules: Map<String, String>) {
         val obj = JSONObject()
