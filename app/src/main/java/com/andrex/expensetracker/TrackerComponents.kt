@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +33,7 @@ import java.util.Locale
 
 internal val GreenPositive = Color(0xFF22C55E)
 internal val RedExpense = Color(0xFFEF4444)
+private val AmberWarning = Color(0xFFF59E0B)
 
 internal fun categoryColor(category: String): Color = when (category) {
     "Food" -> Color(0xFFF97316)
@@ -44,7 +48,9 @@ internal fun categoryColor(category: String): Color = when (category) {
 @Composable
 internal fun BalanceSummaryCard(
     totalBalance: Double,
-    periodTotals: Triple<Double, Double, Double>
+    periodTotals: Triple<Double, Double, Double>,
+    monthlyBudget: Double,
+    monthSpent: Double
 ) {
     val neutral = MaterialTheme.colorScheme.onSurface
     val (balText, balColor) = when {
@@ -62,13 +68,35 @@ internal fun BalanceSummaryCard(
                 color = balColor
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 PeriodStat("Today", periodTotals.first, Alignment.Start)
                 PeriodStat("This Week", periodTotals.second, Alignment.CenterHorizontally)
                 PeriodStat("This Month", periodTotals.third, Alignment.End)
+            }
+            if (monthlyBudget > 0.0) {
+                val ratio = (monthSpent / monthlyBudget).toFloat().coerceIn(0f, 1f)
+                val barColor = when {
+                    monthSpent > monthlyBudget -> RedExpense
+                    ratio >= 0.8f -> AmberWarning
+                    else -> GreenPositive
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Monthly Budget", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = String.format(Locale.US, "₱%,.2f / ₱%,.2f", monthSpent, monthlyBudget),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = barColor
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { ratio },
+                    color = barColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                )
             }
         }
     }
@@ -83,12 +111,7 @@ private fun PeriodStat(label: String, amount: Double, alignment: Alignment.Horiz
     }
     Column(horizontalAlignment = alignment) {
         Text(label, style = MaterialTheme.typography.labelSmall)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = color
-        )
+        Text(text = text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
@@ -96,34 +119,42 @@ private fun PeriodStat(label: String, amount: Double, alignment: Alignment.Horiz
 internal fun QuickEntryRow(
     itemTitle: String,
     itemAmount: String,
+    errorMessage: String?,
     onTitleChange: (String) -> Unit,
     onAmountChange: (String) -> Unit,
     onSubmit: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OutlinedTextField(
-            value = itemTitle,
-            onValueChange = onTitleChange,
-            label = { Text("Item") },
-            singleLine = true,
-            modifier = Modifier.weight(1.3f)
-        )
-        OutlinedTextField(
-            value = itemAmount,
-            onValueChange = { raw ->
-                if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) onAmountChange(raw)
-            },
-            label = { Text("₱") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.weight(0.9f)
-        )
-        FilledIconButton(onClick = onSubmit) {
-            Icon(Icons.Default.Add, contentDescription = "Add Expense")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = itemTitle,
+                onValueChange = onTitleChange,
+                label = { Text("Item") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.weight(1.3f)
+            )
+            OutlinedTextField(
+                value = itemAmount,
+                onValueChange = { raw ->
+                    if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) onAmountChange(raw)
+                },
+                label = { Text("₱") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                modifier = Modifier.weight(0.9f)
+            )
+            FilledIconButton(onClick = onSubmit) {
+                Icon(Icons.Default.Add, contentDescription = "Add Expense")
+            }
+        }
+        if (errorMessage != null) {
+            Text(errorMessage, color = RedExpense, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -191,11 +222,7 @@ internal fun SearchAndMonthBar(
 }
 
 @Composable
-internal fun ActiveFilterBanner(
-    label: String,
-    totals: Pair<Double, Double>,
-    onClear: () -> Unit
-) {
+internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onClear: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         modifier = Modifier.fillMaxWidth()
@@ -212,25 +239,16 @@ internal fun ActiveFilterBanner(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            IconButton(onClick = onClear) {
-                Icon(Icons.Default.Close, contentDescription = "Clear Filter")
-            }
+            IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear Filter") }
         }
     }
 }
 
 @Composable
-internal fun CategoryFilterRow(
-    selectedFilter: String,
-    onSelectFilter: (String) -> Unit
-) {
+internal fun CategoryFilterRow(selectedFilter: String, onSelectFilter: (String) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(listOf("All") + CATEGORIES) { cat ->
-            FilterChip(
-                selected = selectedFilter == cat,
-                onClick = { onSelectFilter(cat) },
-                label = { Text(cat) }
-            )
+            FilterChip(selected = selectedFilter == cat, onClick = { onSelectFilter(cat) }, label = { Text(cat) })
         }
     }
 }
@@ -242,10 +260,7 @@ internal fun ExpenseLogsList(
     onEditClick: (ExpenseLog) -> Unit
 ) {
     if (filteredExpenses.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
             Text(emptyMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
@@ -261,8 +276,7 @@ internal fun ExpenseLogsList(
 
     LaunchedEffect(topEntryId) {
         if (topEntryId != null && lastTopId != null && topEntryId != lastTopId) {
-            if (listState.firstVisibleItemIndex > 8) listState.scrollToItem(0)
-            else listState.animateScrollToItem(0)
+            if (listState.firstVisibleItemIndex > 8) listState.scrollToItem(0) else listState.animateScrollToItem(0)
         }
         lastTopId = topEntryId
     }
