@@ -56,6 +56,7 @@ class LedgerLogicAndBackupTest {
         assertEquals(365 * 50.0, total, 0.001)
         assertTrue(entries.all { it.id > 0L && !it.isIncome && it.amount == 50.0 })
         assertEquals(365, entries.map { it.id }.toSet().size)
+        assertTrue(nextPositiveId() > 0L)
     }
 
     @Test
@@ -91,17 +92,47 @@ class LedgerLogicAndBackupTest {
     }
 
     @Test
-    fun parseExpensesCsv_acceptsQuotedHeadersIsoAndSingleDigitDates() {
+    fun parseExpensesCsv_handlesCashOutCurrencyAndQuotedHeaders() {
         val raw = """
             "Date","Type","Category","Title","Amount"
-            2026-12-08T14:30:00,Expense,Food,Snack,-45.00
-            12/8/2026,Deposit,Cash In,Refund,100.00
+            2026-12-08T14:30:00,Cash Out,Food,Snack,"-₱1,045.00"
+            12/8/2026,Deposit,Cash In,Refund,"PHP 2,500.00"
+            12/8/2026,Debit,Bills,Water,"(320.50)"
         """.trimIndent()
 
         val parsed = parseExpensesCsv("mixed.csv", raw).getOrThrow()
-        assertEquals(2, parsed.entries.size)
+        assertEquals(3, parsed.entries.size)
         assertFalse(parsed.entries[0].isIncome)
+        assertEquals(1045.00, parsed.entries[0].amount, 0.001)
         assertTrue(parsed.entries[1].isIncome)
-        assertEquals(55.0, parsed.netBalanceDelta, 0.001)
+        assertEquals(2500.00, parsed.entries[1].amount, 0.001)
+        assertFalse(parsed.entries[2].isIncome)
+        assertEquals(320.50, parsed.entries[2].amount, 0.001)
+        assertEquals(1134.50, parsed.netBalanceDelta, 0.001)
+    }
+
+    @Test
+    fun buildTrackerUiState_computesCategoryAndSearchBanner() {
+        val ts = LocalDate.of(2026, 12, 8).atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val logs = listOf(
+            ExpenseLog(1L, "Coffee", 120.0, "Food", ts, isIncome = false),
+            ExpenseLog(2L, "Bus Fare", 50.0, "Fare", ts, isIncome = false),
+            ExpenseLog(3L, "Salary", 1000.0, "Cash In", ts, isIncome = true)
+        )
+        val state = buildTrackerUiState(
+            list = logs,
+            isDarkMode = true,
+            totalBalance = 830.0,
+            dailyDeduction = 0.0,
+            monthlyBudget = 0.0,
+            catBudgets = emptyMap(),
+            bills = emptyList(),
+            rules = emptyMap(),
+            filter = FilterState(selectedFilter = "Food")
+        )
+        assertEquals(1, state.filteredExpenses.size)
+        assertEquals("Filter: Food", state.activeBannerInfo?.first)
+        assertEquals(120.0, state.activeBannerInfo?.second?.first ?: 0.0, 0.001)
+        assertEquals(0.0, state.activeBannerInfo?.second?.second ?: 0.0, 0.001)
     }
 }
