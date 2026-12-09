@@ -182,13 +182,15 @@ internal fun RecurringBillsDialog(
                 OutlinedButton(
                     onClick = {
                         val cur = LocalDate.ofEpochDay(dueEpochDay)
-                        val minMillis = LocalDate.now().minusYears(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                        val zone = ZoneId.systemDefault()
+                        val minMillis = LocalDate.now().minusYears(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                        val curMillis = cur.atStartOfDay(zone).toInstant().toEpochMilli()
                         DatePickerDialog(
                             context,
                             { _, y, m, d -> dueEpochDay = LocalDate.of(y, m + 1, d).toEpochDay() },
                             cur.year, cur.monthValue - 1, cur.dayOfMonth
                         ).apply {
-                            datePicker.minDate = minMillis
+                            datePicker.minDate = minOf(minMillis, curMillis)
                         }.show()
                     },
                     modifier = Modifier.fillMaxWidth()
