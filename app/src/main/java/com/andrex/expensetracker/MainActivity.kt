@@ -2,6 +2,7 @@ package com.andrex.expensetracker
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,12 +30,15 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    private var launchAction by mutableStateOf<String?>(null)
+
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        launchAction = intent?.action
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -43,7 +48,19 @@ class MainActivity : ComponentActivity() {
         DailyReviewWorker.schedule10PMReview(this)
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        setContent { ExpenseTrackerApp(prefs = prefs) }
+        setContent {
+            ExpenseTrackerApp(
+                prefs = prefs,
+                pendingLaunchAction = launchAction,
+                onConsumeLaunchAction = { launchAction = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchAction = intent.action
     }
 }
 
@@ -58,11 +75,14 @@ private fun readBundledWhatsNew(context: Context): String = try {
 @Composable
 private fun ExpenseTrackerApp(
     prefs: SharedPreferences,
+    pendingLaunchAction: String?,
+    onConsumeLaunchAction: () -> Unit,
     vm: ExpenseViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val itemFocusRequester = remember { FocusRequester() }
     val ui by vm.uiState.collectAsState()
 
     var showWhatsNewDialog by remember { mutableStateOf(prefs.getString(KEY_LAST_SEEN_WHATS_NEW_VER, "") != VERSION_TAG) }
@@ -72,12 +92,28 @@ private fun ExpenseTrackerApp(
 
     var pendingExpense by remember { mutableStateOf<Pair<String, Double>?>(null) }
     var pendingRestore by remember { mutableStateOf<BackupPayload?>(null) }
+    var pendingCsvImport by remember { mutableStateOf<CsvImportPayload?>(null) }
     var showCashDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
+    var showBudgetsDialog by remember { mutableStateOf(false) }
+    var showBillsDialog by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<ExpenseLog?>(null) }
     var entryError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingLaunchAction) {
+        when (pendingLaunchAction) {
+            ACTION_ADD_CASH -> {
+                showCashDialog = true
+                onConsumeLaunchAction()
+            }
+            ACTION_ADD_EXPENSE -> {
+                runCatching { itemFocusRequester.requestFocus() }
+                onConsumeLaunchAction()
+            }
+        }
+    }
 
     val backupActions = rememberBackupActions(
         balance = ui.totalBalance,
@@ -85,7 +121,11 @@ private fun ExpenseTrackerApp(
         monthlyBudget = ui.monthlyBudget,
         expenses = ui.expenses,
         customRules = ui.customRules,
+        categoryBudgets = ui.categoryBudgets,
+        recurringBills = ui.recurringBills,
+        isDarkMode = ui.isDarkMode,
         onBackupParsed = { pendingRestore = it },
+        onCsvParsed = { pendingCsvImport = it },
         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
     )
 
@@ -131,12 +171,14 @@ private fun ExpenseTrackerApp(
                     totalBalance = ui.totalBalance,
                     periodTotals = ui.periodTotals,
                     monthlyBudget = ui.monthlyBudget,
-                    monthSpent = ui.monthSpent
+                    monthSpent = ui.monthSpent,
+                    onOpenBudgets = { showBudgetsDialog = true }
                 )
                 QuickEntryRow(
                     itemTitle = vm.itemTitle,
                     itemAmount = vm.itemAmount,
                     errorMessage = entryError,
+                    titleFocusRequester = itemFocusRequester,
                     onTitleChange = { entryError = null; vm.onTitleChange(it) },
                     onAmountChange = { entryError = null; vm.onAmountChange(it) },
                     onSubmit = {
@@ -175,18 +217,13 @@ private fun ExpenseTrackerApp(
         }
 
         if (showSummaryDialog) {
-            CategorySummaryDialog(expenses = ui.expenses, initialMonthKey = ui.selectedMonthKey) {
-                showSummaryDialog = false
-            }
+            CategorySummaryDialog(expenses = ui.expenses, initialMonthKey = ui.selectedMonthKey) { showSummaryDialog = false }
         }
         if (showWhatsNewDialog) {
             WhatsNewDialog(versionTag = VERSION_TAG, notes = whatsNewNotes) {
                 prefs.edit().putString(KEY_LAST_SEEN_WHATS_NEW_VER, VERSION_TAG).apply()
                 showWhatsNewDialog = false
-                if (shouldQueueTutorial) {
-                    showTutorialDialog = true
-                    shouldQueueTutorial = false
-                }
+                if (shouldQueueTutorial) { showTutorialDialog = true; shouldQueueTutorial = false }
             }
         }
         if (showTutorialDialog) {
@@ -196,24 +233,16 @@ private fun ExpenseTrackerApp(
             }
         }
         pendingExpense?.let { (title, amount) ->
-            CategoryPickerDialog(
-                title = title,
-                amount = amount,
-                onDismiss = { pendingExpense = null },
-                onSelectCategory = { cat, rememberChoice ->
-                    vm.commitExpense(title, amount, cat, rememberChoice)
-                    pendingExpense = null
-                }
-            )
+            CategoryPickerDialog(title, amount, { pendingExpense = null }) { cat, rememberChoice ->
+                vm.commitExpense(title, amount, cat, rememberChoice)
+                pendingExpense = null
+            }
         }
         if (showCashDialog) {
-            AddCashDialog(
-                onDismiss = { showCashDialog = false },
-                onAddCash = { label, added, ts ->
-                    vm.addCash(label, added, ts)
-                    showCashDialog = false
-                }
-            )
+            AddCashDialog({ showCashDialog = false }) { label, added, ts ->
+                vm.addCash(label, added, ts)
+                showCashDialog = false
+            }
         }
         editingLog?.let { target ->
             EditExpenseDialog(
@@ -226,6 +255,10 @@ private fun ExpenseTrackerApp(
                 onDeleteEntry = {
                     vm.deleteEntry(target)
                     editingLog = null
+                    scope.launch {
+                        val res = snackbarHostState.showSnackbar("Deleted \"${target.title}\"", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                        if (res == SnackbarResult.ActionPerformed) vm.undoLastDelete()
+                    }
                 }
             )
         }
@@ -240,12 +273,23 @@ private fun ExpenseTrackerApp(
                 onDismiss = { pendingRestore = null }
             )
         }
-        if (showRulesDialog) {
-            CustomRulesDialog(
-                rules = ui.customRules,
-                onDeleteRule = vm::deleteCustomRule,
-                onDismiss = { showRulesDialog = false }
+        pendingCsvImport?.let { csv ->
+            CsvImportConfirmDialog(
+                payload = csv,
+                onConfirm = {
+                    vm.importCsv(csv)
+                    pendingCsvImport = null
+                    scope.launch { snackbarHostState.showSnackbar("Imported ${csv.entries.size} CSV logs!") }
+                },
+                onDismiss = { pendingCsvImport = null }
             )
+        }
+        if (showRulesDialog) CustomRulesDialog(ui.customRules, vm::deleteCustomRule) { showRulesDialog = false }
+        if (showBudgetsDialog) {
+            CategoryBudgetsDialog(ui.categoryBudgets, ui.categorySpentThisMonth, vm::saveCategoryBudget) { showBudgetsDialog = false }
+        }
+        if (showBillsDialog) {
+            RecurringBillsDialog(ui.recurringBills, vm::addRecurringBill, vm::toggleRecurringBill, vm::deleteRecurringBill) { showBillsDialog = false }
         }
         if (showSettingsDialog) {
             SettingsDialog(
@@ -253,11 +297,15 @@ private fun ExpenseTrackerApp(
                 dailyDeduction = ui.dailyDeduction,
                 monthlyBudget = ui.monthlyBudget,
                 customRulesCount = ui.customRules.size,
+                categoryBudgetsCount = ui.categoryBudgets.size,
+                recurringBillsCount = ui.recurringBills.size,
                 selectedDateKey = ui.selectedDateKey,
                 expenses = ui.expenses,
                 onToggleDarkMode = vm::toggleDarkMode,
                 onSaveDailyDeduction = vm::saveDailyDeduction,
                 onSaveMonthlyBudget = vm::saveMonthlyBudget,
+                onOpenCategoryBudgets = { showSettingsDialog = false; showBudgetsDialog = true },
+                onOpenRecurringBills = { showSettingsDialog = false; showBillsDialog = true },
                 onOpenCustomRules = { showSettingsDialog = false; showRulesDialog = true },
                 onSelectDateKey = vm::onSelectDateKey,
                 onOpenTutorial = { showSettingsDialog = false; showTutorialDialog = true },
@@ -265,19 +313,19 @@ private fun ExpenseTrackerApp(
                 onBackupJson = { showSettingsDialog = false; backupActions.launchBackupJson() },
                 onRestoreJson = { showSettingsDialog = false; backupActions.launchRestoreJson() },
                 onExportCsv = { showSettingsDialog = false; backupActions.launchExportCsv() },
+                onImportCsv = { showSettingsDialog = false; backupActions.launchImportCsv() },
                 onShareLogs = { shareExpenseLogs(context, ui.totalBalance, ui.expenses) },
                 onCheckUpdate = { onResult ->
                     scope.launch {
                         UpdateManager.checkForUpdate(VERSION_TAG)
-                            .onSuccess { rel ->
-                                onResult(if (rel != null) UpdateResult.Available(rel.tagName, rel.apkUrl) else UpdateResult.UpToDate)
-                            }
+                            .onSuccess { rel -> onResult(if (rel != null) UpdateResult.Available(rel.tagName, rel.apkUrl) else UpdateResult.UpToDate) }
                             .onFailure { err -> onResult(UpdateResult.Error(err.message ?: "Update check failed")) }
                     }
                 },
                 onResetAll = {
                     vm.resetAll()
                     showSettingsDialog = false
+                    scope.launch { snackbarHostState.showSnackbar("Data reset. Auto-snapshot saved in Backups.") }
                 },
                 onDismiss = { showSettingsDialog = false }
             )
