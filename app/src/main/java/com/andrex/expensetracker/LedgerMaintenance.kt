@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.room.withTransaction
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 
 internal object LedgerMaintenance {
 
@@ -82,7 +83,83 @@ internal object LedgerMaintenance {
         return finalMeta
     }
 
-    suspend fun saveSnapshotBeforeOverwrite(
+    suspend fun importCsvDeduped(
+        context: Context,
+        db: ExpenseDatabase,
+        payload: CsvImportPayload
+    ): Pair<Int, Int> {
+        var addedCount = 0
+        db.withTransaction {
+            val insertedIds = db.expenseDao().insertAllIgnore(payload.entries.map { it.toEntity() })
+            var actualDelta = 0.0
+            payload.entries.forEachIndexed { idx, entry ->
+                if (insertedIds.getOrElse(idx) { -1L } != -1L) {
+                    addedCount++
+                    actualDelta += if (entry.isIncome) abs(entry.amount) else -abs(entry.amount)
+                }
+            }
+            if (addedCount > 0) {
+                val cur = db.ledgerMetaDao().getMetaBlocking() ?: LedgerMetaEntity(id = 1, seededFromPrefs = true)
+                db.ledgerMetaDao().upsert(cur.copy(totalBalance = cur.totalBalance + actualDelta))
+            }
+        }
+        if (addedCount > 0) MoxieWidgetProvider.refreshAll(context)
+        return addedCount to (payload.entries.size - addedCount)
+    }
+
+    suspend fun restoreFromPayload(
+        context: Context,
+        db: ExpenseDatabase,
+        currentMeta: LedgerMetaEntity,
+        currentRules: Map<String, String>,
+        payload: BackupPayload
+    ) {
+        saveSnapshotBeforeOverwrite(context, "pre-restore", db, currentMeta, currentRules)
+        db.withTransaction {
+            db.expenseDao().deleteAll()
+            if (payload.expenses.isNotEmpty()) db.expenseDao().insertAllReplace(payload.expenses.map { it.toEntity() })
+            db.categoryBudgetDao().deleteAll()
+            if (payload.categoryBudgets.isNotEmpty()) {
+                db.categoryBudgetDao().insertAll(payload.categoryBudgets.map { CategoryBudgetEntity(it.key, it.value) })
+            }
+            db.recurringBillDao().deleteAll()
+            if (payload.recurringBills.isNotEmpty()) db.recurringBillDao().insertAll(payload.recurringBills.map { it.toEntity() })
+            db.ledgerMetaDao().upsert(
+                currentMeta.copy(
+                    totalBalance = payload.balance,
+                    dailyDeduction = payload.dailyDeduction,
+                    monthlyBudget = payload.monthlyBudget,
+                    lastDeductDay = LocalDate.now().toString()
+                )
+            )
+        }
+        MoxieWidgetProvider.refreshAll(context)
+    }
+
+    suspend fun resetLedger(
+        context: Context,
+        db: ExpenseDatabase,
+        currentMeta: LedgerMetaEntity,
+        currentRules: Map<String, String>
+    ) {
+        saveSnapshotBeforeOverwrite(context, "pre-reset", db, currentMeta, currentRules)
+        db.withTransaction {
+            db.expenseDao().deleteAll()
+            db.categoryBudgetDao().deleteAll()
+            db.recurringBillDao().deleteAll()
+            db.ledgerMetaDao().upsert(
+                currentMeta.copy(
+                    totalBalance = 0.0,
+                    dailyDeduction = 0.0,
+                    monthlyBudget = 0.0,
+                    lastDeductDay = LocalDate.now().toString()
+                )
+            )
+        }
+        MoxieWidgetProvider.refreshAll(context)
+    }
+
+    private suspend fun saveSnapshotBeforeOverwrite(
         context: Context,
         reason: String,
         db: ExpenseDatabase,
