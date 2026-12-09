@@ -32,6 +32,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
     private val _rules = MutableStateFlow(loadCustomRules(prefs))
     private val _filter = MutableStateFlow(FilterState())
+    private val _dayTick = MutableStateFlow(LocalDate.now().toString())
     private var lastDeleted: ExpenseLog? = null
     @Volatile
     private var lastMaintenanceDay: String? = null
@@ -53,7 +54,10 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     @Suppress("UNCHECKED_CAST")
-    internal val uiState: StateFlow<TrackerUiState> = combine(dataFlow, _filter) { packed, filter ->
+    internal val uiState: StateFlow<TrackerUiState> = combine(
+        dataFlow,
+        combine(_filter, _dayTick) { f, _ -> f }
+    ) { packed, filter ->
         val list = packed[0] as List<ExpenseLog>
         val meta = packed[1] as LedgerMetaEntity
         val catBudgets = packed[2] as Map<String, Double>
@@ -86,6 +90,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshMaintenanceIfNeeded() {
         val todayStr = LocalDate.now().toString()
+        _dayTick.value = todayStr
         if (lastMaintenanceDay == todayStr) return
         viewModelScope.launch(Dispatchers.IO) {
             if (lastMaintenanceDay != LocalDate.now().toString()) {
