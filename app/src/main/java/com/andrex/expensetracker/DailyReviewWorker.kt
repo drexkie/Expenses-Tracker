@@ -31,17 +31,15 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
         }
 
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val db = ExpenseDatabase.getInstance(applicationContext)
         val expenses = if (prefs.getBoolean(KEY_MIGRATED_ROOM, false)) {
-            ExpenseDatabase.getInstance(applicationContext)
-                .expenseDao()
-                .getAllBlocking()
-                .map { it.toExpenseLog() }
+            db.expenseDao().getAllBlocking().map { it.toExpenseLog() }
         } else {
             loadExpenses(prefs)
         }
-        val balance = readSafeDouble(prefs, KEY_BALANCE, 0.0)
+        val balance = db.ledgerMetaDao().getMetaBlocking()?.totalBalance
+            ?: readSafeDouble(prefs, KEY_BALANCE, 0.0)
         val todayKey = toDateKey(System.currentTimeMillis())
-
         val todayLogs = expenses.filter { toDateKey(it.timestamp) == todayKey }
         val todaySpent = todayLogs.filter { !it.isIncome }.sumOf { it.amount }
         val todayAdded = todayLogs.filter { it.isIncome }.sumOf { it.amount }
@@ -49,27 +47,20 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
         val message = String.format(
             Locale.US,
             "Spent today: -₱%,.2f | Added: +₱%,.2f | Balance: ₱%,.2f",
-            todaySpent,
-            todayAdded,
-            balance
+            todaySpent, todayAdded, balance
         )
 
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "daily_10pm_review"
-        val channel = NotificationChannel(
-            channelId,
-            "10 PM Expense Review",
-            NotificationManager.IMPORTANCE_DEFAULT
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "10 PM Expense Review", NotificationManager.IMPORTANCE_DEFAULT)
         )
-        manager.createNotificationChannel(channel)
 
         val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            0,
-            openIntent,
+            applicationContext, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -97,7 +88,6 @@ class DailyReviewWorker(context: Context, params: WorkerParameters) : Worker(con
                 if (before(now)) add(Calendar.DAY_OF_YEAR, 1)
             }
             val initialDelay = target.timeInMillis - now.timeInMillis
-
             val workRequest = PeriodicWorkRequestBuilder<DailyReviewWorker>(24, TimeUnit.HOURS)
                 .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
                 .build()
