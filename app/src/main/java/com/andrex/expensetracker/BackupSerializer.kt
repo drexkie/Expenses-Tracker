@@ -3,6 +3,8 @@ package com.andrex.expensetracker
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -12,6 +14,17 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val CSV_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+private val CSV_DATETIME_PARSERS = listOf(
+    CSV_DATE_FMT,
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US),
+    DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm", Locale.US),
+    DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm", Locale.US)
+)
+private val CSV_DATE_ONLY_PARSERS = listOf(
+    DateTimeFormatter.ISO_LOCAL_DATE,
+    DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US),
+    DateTimeFormatter.ofPattern("MM/dd/yyyy", Locale.US)
+)
 
 internal fun loadExpenses(prefs: SharedPreferences): List<ExpenseLog> {
     val raw = try { prefs.getString(KEY_EXPENSES_JSON, "[]") ?: "[]" } catch (_: ClassCastException) { "[]" }
@@ -187,7 +200,7 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
     if (lines.isEmpty()) error("CSV file is empty.")
     val startIdx = if (lines.first().lowercase(Locale.US).startsWith("date,")) 1 else 0
     val zone = ZoneId.systemDefault()
-    val baseId = System.nanoTime()
+    val seenCounts = HashMap<String, Int>()
     var netDelta = 0.0
     val entries = buildList {
         for (i in startIdx until lines.size) {
@@ -202,7 +215,10 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
             val title = stripFormulaPrefix(cols[3]).trim().take(MAX_TITLE_LENGTH)
                 .ifEmpty { if (isIncome) "Cash Added" else "Imported Expense" }
             val cat = if (isIncome) "Cash In" else sanitizeCategory(stripFormulaPrefix(cols[2]))
-            add(ExpenseLog(baseId + i, title, absAmt, cat, ts, isIncome))
+            val key = "$ts|$isIncome|$cat|$title|${String.format(Locale.US, "%.2f", absAmt)}"
+            val occ = (seenCounts[key] ?: 0) + 1
+            seenCounts[key] = occ
+            add(ExpenseLog(deterministicCsvId("$key|$occ"), title, absAmt, cat, ts, isIncome))
             netDelta += if (isIncome) absAmt else -absAmt
         }
     }
@@ -210,10 +226,20 @@ internal fun parseExpensesCsv(fileName: String, raw: String): Result<CsvImportPa
     CsvImportPayload(fileName, entries, netDelta)
 }
 
+private fun deterministicCsvId(seed: String): Long {
+    val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+    val raw = ByteBuffer.wrap(digest, 0, 8).getLong() and Long.MAX_VALUE
+    return if (raw == 0L) 1L else raw
+}
+
 private fun parseCsvDate(raw: String, zone: ZoneId): Long? {
     val clean = raw.trim()
-    runCatching { return LocalDateTime.parse(clean, CSV_DATE_FMT).atZone(zone).toInstant().toEpochMilli() }
-    runCatching { return LocalDate.parse(clean, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay(zone).toInstant().toEpochMilli() }
+    for (fmt in CSV_DATETIME_PARSERS) {
+        runCatching { return LocalDateTime.parse(clean, fmt).atZone(zone).toInstant().toEpochMilli() }
+    }
+    for (fmt in CSV_DATE_ONLY_PARSERS) {
+        runCatching { return LocalDate.parse(clean, fmt).atStartOfDay(zone).toInstant().toEpochMilli() }
+    }
     return null
 }
 
