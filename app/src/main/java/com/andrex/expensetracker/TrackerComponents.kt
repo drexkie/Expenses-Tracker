@@ -4,9 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -188,7 +189,7 @@ internal fun QuickEntryRow(
             OutlinedTextField(
                 value = itemAmount,
                 onValueChange = { raw ->
-                    if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) onAmountChange(raw)
+                    if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) onAmountChange(raw)
                 },
                 label = { Text("₱") },
                 singleLine = true,
@@ -271,7 +272,13 @@ internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onC
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second), style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear Filter") }
@@ -289,56 +296,58 @@ internal fun CategoryFilterRow(selectedFilter: String, onSelectFilter: (String) 
 }
 
 @Composable
-internal fun ExpenseLogsList(
+internal fun ExpenseLogsFeed(
+    listState: LazyListState,
     filteredExpenses: List<ExpenseLog>,
     emptyMessage: String,
-    onEditClick: (ExpenseLog) -> Unit
+    modifier: Modifier = Modifier,
+    onEditClick: (ExpenseLog) -> Unit,
+    headerContent: LazyListScope.() -> Unit
 ) {
-    if (filteredExpenses.isEmpty()) {
-        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-            Text(emptyMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val topEntryId = filteredExpenses.firstOrNull()?.id
     var lastTopId by remember { mutableStateOf<Long?>(null) }
-    val showJumpToTop by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 }
-    }
+    val showJumpToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
 
     LaunchedEffect(topEntryId) {
-        if (topEntryId != null && lastTopId != null && topEntryId != lastTopId) {
-            if (listState.firstVisibleItemIndex > 8) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        if (topEntryId != null && lastTopId != null && topEntryId != lastTopId && listState.firstVisibleItemIndex > 2) {
+            listState.animateScrollToItem(0)
         }
         lastTopId = topEntryId
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = "Recent Logs (${filteredExpenses.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (showJumpToTop) {
-                Text(
-                    text = "Latest ↑",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { scope.launch { listState.animateScrollToItem(0) } }
-                )
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        headerContent()
+        if (filteredExpenses.isEmpty()) {
+            item(key = "empty_state") {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    Text(emptyMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(bottom = 20.dp)
-        ) {
+        } else {
+            item(key = "logs_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "Recent Logs (${filteredExpenses.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showJumpToTop) {
+                        Text(
+                            text = "Latest ↑",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { scope.launch { listState.animateScrollToItem(0) } }
+                        )
+                    }
+                }
+            }
             items(items = filteredExpenses, key = { it.id }, contentType = { it.isIncome }) { entry ->
                 val amountColor = if (entry.isIncome) GreenPositive else RedExpense
                 val amountPrefix = if (entry.isIncome) "+₱" else "-₱"
