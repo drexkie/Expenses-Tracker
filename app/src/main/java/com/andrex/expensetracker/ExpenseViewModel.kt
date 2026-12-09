@@ -83,19 +83,19 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
                 entry.category.lowercase(Locale.US).contains(q)
             matchesDate && matchesMonth && matchesCat && matchesSearch
         }
-        val banner = when {
-            filter.selectedDateKey != null -> {
-                val logs = list.filter { toDateKey(it.timestamp) == filter.selectedDateKey }
-                "Date Filter: ${formatDisplayDateKey(filter.selectedDateKey)}" to
-                    (logs.filter { !it.isIncome }.sumOf { it.amount } to logs.filter { it.isIncome }.sumOf { it.amount })
+        val hasActiveFilter = filter.selectedDateKey != null || filter.selectedMonthKey != null ||
+            filter.selectedFilter != "All" || q.isNotEmpty()
+        val banner = if (hasActiveFilter) {
+            val parts = buildList {
+                filter.selectedDateKey?.let { add(formatDisplayDateKey(it)) }
+                filter.selectedMonthKey?.let { add(formatDisplayMonthKey(it)) }
+                if (filter.selectedFilter != "All") add(filter.selectedFilter)
+                if (q.isNotEmpty()) add("\"${filter.searchQuery.trim()}\"")
             }
-            filter.selectedMonthKey != null -> {
-                val logs = list.filter { toMonthKey(it.timestamp) == filter.selectedMonthKey }
-                "Month Filter: ${formatDisplayMonthKey(filter.selectedMonthKey)}" to
-                    (logs.filter { !it.isIncome }.sumOf { it.amount } to logs.filter { it.isIncome }.sumOf { it.amount })
-            }
-            else -> null
-        }
+            val spentSum = filtered.filter { !it.isIncome }.sumOf { it.amount }
+            val addedSum = filtered.filter { it.isIncome }.sumOf { it.amount }
+            "Filter: ${parts.joinToString(" • ")}" to (spentSum to addedSum)
+        } else null
         val emptyMsg = when {
             filter.searchQuery.isNotBlank() -> "No logs matching \"${filter.searchQuery.trim()}\"."
             filter.selectedDateKey != null -> "No logs recorded on ${formatDisplayDateKey(filter.selectedDateKey)}."
@@ -162,14 +162,14 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun onSelectMonthKey(key: String?) {
         _filter.update { it.copy(selectedMonthKey = key, selectedDateKey = if (key != null) null else it.selectedDateKey) }
     }
-    fun clearDateAndMonthFilters() { _filter.update { it.copy(selectedDateKey = null, selectedMonthKey = null) } }
+    fun clearAllFilters() { _filter.value = FilterState() }
 
     fun commitExpense(title: String, amount: Double, category: String, rememberRule: Boolean, timestamp: Long = System.currentTimeMillis()) {
         val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
         val safeCategory = sanitizeCategory(category)
         if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
 
-        val entry = ExpenseLog(System.nanoTime(), cleanTitle, amount, safeCategory, timestamp, false)
+        val entry = ExpenseLog(kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L), cleanTitle, amount, safeCategory, timestamp, false)
         itemTitle = ""
         itemAmount = ""
         viewModelScope.launch(Dispatchers.IO) {
@@ -191,7 +191,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     fun addCash(label: String, amount: Double, timestamp: Long = System.currentTimeMillis()) {
         val cleanLabel = label.trim().take(MAX_TITLE_LENGTH).ifEmpty { "Cash Added" }
         if (!amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
-        val entry = ExpenseLog(System.nanoTime(), cleanLabel, amount, "Cash In", timestamp, true)
+        val entry = ExpenseLog(kotlin.math.abs(System.nanoTime()).coerceAtLeast(1L), cleanLabel, amount, "Cash In", timestamp, true)
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
                 db.withTransaction {
@@ -312,7 +312,17 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
 
     internal fun toggleRecurringBill(bill: RecurringBill, enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            writeMutex.withLock { billDao.upsert(bill.copy(enabled = enabled).toEntity()) }
+            writeMutex.withLock {
+                var targetDay = bill.nextDueEpochDay
+                val todayEpoch = LocalDate.now().toEpochDay()
+                if (enabled && targetDay < todayEpoch) {
+                    while (targetDay < todayEpoch) targetDay = advanceDueEpochDay(targetDay, bill.frequency)
+                }
+                billDao.upsert(bill.copy(enabled = enabled, nextDueEpochDay = targetDay).toEntity())
+                if (enabled && targetDay == todayEpoch) {
+                    LedgerMaintenance.initializeAndProcessDue(getApplication(), prefs, db)
+                }
+            }
         }
     }
 
@@ -336,6 +346,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     internal fun restoreBackup(payload: BackupPayload) {
+        lastDeleted = null
         _filter.value = FilterState()
         viewModelScope.launch(Dispatchers.IO) {
             writeMutex.withLock {
@@ -349,6 +360,7 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetAll() {
+        lastDeleted = null
         _filter.value = FilterState()
         itemTitle = ""
         itemAmount = ""
