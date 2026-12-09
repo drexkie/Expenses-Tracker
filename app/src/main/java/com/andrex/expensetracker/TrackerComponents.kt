@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -33,7 +35,7 @@ import java.util.Locale
 
 internal val GreenPositive = Color(0xFF22C55E)
 internal val RedExpense = Color(0xFFEF4444)
-private val AmberWarning = Color(0xFFF59E0B)
+internal val AmberWarning = Color(0xFFF59E0B)
 
 internal fun categoryColor(category: String): Color = when (category) {
     "Food" -> Color(0xFFF97316)
@@ -50,7 +52,8 @@ internal fun BalanceSummaryCard(
     totalBalance: Double,
     periodTotals: Triple<Double, Double, Double>,
     monthlyBudget: Double,
-    monthSpent: Double
+    monthSpent: Double,
+    onOpenBudgets: () -> Unit
 ) {
     val neutral = MaterialTheme.colorScheme.onSurface
     val (balText, balColor) = when {
@@ -61,12 +64,7 @@ internal fun BalanceSummaryCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text("Current Balance", style = MaterialTheme.typography.labelMedium)
-            Text(
-                text = balText,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = balColor
-            )
+            Text(text = balText, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = balColor)
             Spacer(modifier = Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 PeriodStat("Today", periodTotals.first, Alignment.Start)
@@ -81,22 +79,24 @@ internal fun BalanceSummaryCard(
                     else -> GreenPositive
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Monthly Budget", style = MaterialTheme.typography.labelSmall)
-                    Text(
-                        text = String.format(Locale.US, "₱%,.2f / ₱%,.2f", monthSpent, monthlyBudget),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = barColor
+                Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Monthly Budget (tap for category caps)", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = String.format(Locale.US, "₱%,.2f / ₱%,.2f", monthSpent, monthlyBudget),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = barColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        color = barColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { ratio },
-                    color = barColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
-                )
             }
         }
     }
@@ -120,6 +120,7 @@ internal fun QuickEntryRow(
     itemTitle: String,
     itemAmount: String,
     errorMessage: String?,
+    titleFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
     onAmountChange: (String) -> Unit,
     onSubmit: () -> Unit
@@ -136,7 +137,7 @@ internal fun QuickEntryRow(
                 label = { Text("Item") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier.weight(1.3f)
+                modifier = Modifier.weight(1.3f).focusRequester(titleFocusRequester)
             )
             OutlinedTextField(
                 value = itemAmount,
@@ -153,9 +154,7 @@ internal fun QuickEntryRow(
                 Icon(Icons.Default.Add, contentDescription = "Add Expense")
             }
         }
-        if (errorMessage != null) {
-            Text(errorMessage, color = RedExpense, style = MaterialTheme.typography.labelSmall)
-        }
+        if (errorMessage != null) Text(errorMessage, color = RedExpense, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -195,11 +194,7 @@ internal fun SearchAndMonthBar(
             ) {
                 Icon(Icons.Default.CalendarMonth, contentDescription = "Select Month", modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = selectedMonthKey?.let { formatDisplayMonthKey(it) } ?: "Month",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(text = selectedMonthKey?.let { formatDisplayMonthKey(it) } ?: "Month", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             DropdownMenu(expanded = monthMenuExpanded, onDismissRequest = { monthMenuExpanded = false }) {
                 DropdownMenuItem(
@@ -223,10 +218,7 @@ internal fun SearchAndMonthBar(
 
 @Composable
 internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onClear: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -234,10 +226,7 @@ internal fun ActiveFilterBanner(label: String, totals: Pair<Double, Double>, onC
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second),
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text(text = String.format(Locale.US, "Spent: -₱%,.2f  •  Added: +₱%,.2f", totals.first, totals.second), style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear Filter") }
         }
@@ -287,11 +276,7 @@ internal fun ExpenseLogsList(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Recent Logs (${filteredExpenses.size})",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(text = "Recent Logs (${filteredExpenses.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (showJumpToTop) {
                 Text(
                     text = "Latest ↑",
@@ -321,12 +306,7 @@ internal fun ExpenseLogsList(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                text = "${entry.category} • ${formatDate(entry.timestamp)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(text = "${entry.category} • ${formatDate(entry.timestamp)}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Text(
                             text = String.format(Locale.US, "$amountPrefix%,.2f", entry.amount),
