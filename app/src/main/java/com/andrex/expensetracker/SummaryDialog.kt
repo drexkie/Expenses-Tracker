@@ -45,14 +45,19 @@ internal fun CategorySummaryDialog(
     val scopedLogs = remember(expenses, selectedPeriod, initialMonthKey) {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val weekDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weekStart = weekDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val weekEnd = weekDate.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val monthDate = today.withDayOfMonth(1)
+        val monthStart = monthDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val monthEnd = monthDate.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
         when (selectedPeriod) {
             "SELECTED_MONTH" -> expenses.filter { toMonthKey(it.timestamp) == initialMonthKey }
-            "TODAY" -> expenses.filter { it.timestamp >= today.atStartOfDay(zone).toInstant().toEpochMilli() }
-            "WEEK" -> expenses.filter {
-                it.timestamp >= today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                    .atStartOfDay(zone).toInstant().toEpochMilli()
-            }
-            "MONTH" -> expenses.filter { it.timestamp >= today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli() }
+            "TODAY" -> expenses.filter { it.timestamp >= dayStart && it.timestamp < dayEnd }
+            "WEEK" -> expenses.filter { it.timestamp >= weekStart && it.timestamp < weekEnd }
+            "MONTH" -> expenses.filter { it.timestamp >= monthStart && it.timestamp < monthEnd }
             else -> expenses
         }
     }
