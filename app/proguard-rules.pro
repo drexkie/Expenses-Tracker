@@ -1,4 +1,4 @@
-# Keep generic signatures & annotations for Gson / Kotlin reflection
+# Keep generic signatures & annotations for Kotlin reflection
 -keepattributes Signature
 -keepattributes *Annotation*
 -keepattributes EnclosingMethod
@@ -6,8 +6,6 @@
 
 # Keep data models & WorkManager worker
 -keep class com.andrex.expensetracker.ExpenseLog { *; }
--keep class com.andrex.expensetracker.ExpenseEntry { *; }
--keep class com.andrex.expensetracker.TransactionType { *; }
 -keep class com.andrex.expensetracker.ReleaseInfo { *; }
 -keep class com.andrex.expensetracker.DailyReviewWorker { *; }
 
@@ -16,10 +14,6 @@
 -keep class com.andrex.expensetracker.ExpenseDao { *; }
 -keep class com.andrex.expensetracker.ExpenseDatabase { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
-
-# Gson TypeToken subclasses
--keep class com.google.gson.reflect.TypeToken { *; }
--keep class * extends com.google.gson.reflect.TypeToken
 
 # Suppress optional JVM warnings from OkHttp / Okio
 -dontwarn okhttp3.**
