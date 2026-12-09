@@ -92,7 +92,7 @@ object UpdateManager {
                     val assets = json.optJSONArray("assets")
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
-                            val asset = assets.getJSONObject(i)
+                            val asset = assets.optJSONObject(i) ?: continue
                             val name = asset.optString("name", "")
                             val downloadUrl = asset.optString("browser_download_url", "")
                             if (name.endsWith(".apk", ignoreCase = true) && isTrustedHttpsUrl(downloadUrl)) {
@@ -182,19 +182,25 @@ object UpdateManager {
                     tmpFile.delete()
                 }
 
-                withContext(Dispatchers.Main) {
+                val missingPerm = withContext(Dispatchers.Main) {
                     if (!canInstallPackages(context)) {
                         openInstallPermissionSettings(context)
-                        return@withContext
+                        true
+                    } else {
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        }
+                        context.startActivity(installIntent)
+                        false
                     }
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "application/vnd.android.package-archive")
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    }
-                    context.startActivity(installIntent)
                 }
-                Result.success(Unit)
+                if (missingPerm) {
+                    Result.failure(SecurityException("Allow 'Install unknown apps' for Moxie Ledger, then tap Download & Install again."))
+                } else {
+                    Result.success(Unit)
+                }
             }
         } catch (e: Exception) {
             if (tmpFile.exists()) tmpFile.delete()
