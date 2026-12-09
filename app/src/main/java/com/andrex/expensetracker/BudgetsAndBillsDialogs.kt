@@ -35,6 +35,7 @@ internal fun CategoryBudgetsDialog(
         val existing = budgets[selectedCat] ?: 0.0
         mutableStateOf(if (existing > 0.0) String.format(Locale.US, "%.2f", existing) else "")
     }
+    var errorMsg by remember(selectedCat) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -58,14 +59,30 @@ internal fun CategoryBudgetsDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = limitInput,
-                        onValueChange = { raw -> if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) limitInput = raw },
+                        onValueChange = { raw ->
+                            if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) {
+                                errorMsg = null
+                                limitInput = raw
+                            }
+                        },
                         label = { Text("$selectedCat limit (0 = Off)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(onClick = { onSaveBudget(selectedCat, limitInput.toDoubleOrNull() ?: 0.0) }) { Text("Save") }
+                    Button(onClick = {
+                        val parsed = if (limitInput.isBlank()) 0.0 else limitInput.toDoubleOrNull()
+                        when {
+                            parsed == null -> errorMsg = "Enter a valid number."
+                            parsed > MAX_AMOUNT_VALUE -> errorMsg = "Limit is too large."
+                            else -> {
+                                errorMsg = null
+                                onSaveBudget(selectedCat, parsed)
+                            }
+                        }
+                    }) { Text("Save") }
                 }
+                if (errorMsg != null) Text(errorMsg!!, color = RedExpense, style = MaterialTheme.typography.labelSmall)
                 HorizontalDivider()
                 CATEGORIES.forEach { cat ->
                     val cap = budgets[cat] ?: 0.0
@@ -144,7 +161,7 @@ internal fun RecurringBillsDialog(
                 )
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { raw -> if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) { errorMsg = null; amountInput = raw } },
+                    onValueChange = { raw -> if (raw.isEmpty() || raw.matches(AMOUNT_INPUT_REGEX)) { errorMsg = null; amountInput = raw } },
                     label = { Text("Amount (₱)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -197,6 +214,7 @@ internal fun RecurringBillsDialog(
                             when {
                                 titleInput.trim().isEmpty() -> errorMsg = "Enter a bill name."
                                 amt == null || amt <= 0.0 -> errorMsg = "Enter a valid amount."
+                                amt > MAX_AMOUNT_VALUE -> errorMsg = "Amount is too large."
                                 else -> {
                                     val id = editingId
                                     if (id != null) {
