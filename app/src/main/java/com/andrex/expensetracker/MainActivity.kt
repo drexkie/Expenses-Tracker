@@ -25,6 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
@@ -80,6 +83,7 @@ private fun ExpenseTrackerApp(
     vm: ExpenseViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = context as? LifecycleOwner
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val itemFocusRequester = remember { FocusRequester() }
@@ -101,6 +105,14 @@ private fun ExpenseTrackerApp(
     var showBillsDialog by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<ExpenseLog?>(null) }
     var entryError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.refreshMaintenanceIfNeeded()
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
 
     LaunchedEffect(pendingLaunchAction) {
         when (pendingLaunchAction) {
@@ -172,6 +184,8 @@ private fun ExpenseTrackerApp(
                     periodTotals = ui.periodTotals,
                     monthlyBudget = ui.monthlyBudget,
                     monthSpent = ui.monthSpent,
+                    categoryBudgets = ui.categoryBudgets,
+                    categorySpentThisMonth = ui.categorySpentThisMonth,
                     onOpenBudgets = { showBudgetsDialog = true }
                 )
                 QuickEntryRow(
@@ -277,9 +291,15 @@ private fun ExpenseTrackerApp(
             CsvImportConfirmDialog(
                 payload = csv,
                 onConfirm = {
-                    vm.importCsv(csv)
+                    vm.importCsv(csv) { added, skipped ->
+                        val msg = when {
+                            added == 0 -> "No new rows imported ($skipped duplicates skipped)."
+                            skipped > 0 -> "Imported $added CSV logs ($skipped duplicates skipped)."
+                            else -> "Imported $added CSV logs!"
+                        }
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
                     pendingCsvImport = null
-                    scope.launch { snackbarHostState.showSnackbar("Imported ${csv.entries.size} CSV logs!") }
                 },
                 onDismiss = { pendingCsvImport = null }
             )
@@ -289,7 +309,7 @@ private fun ExpenseTrackerApp(
             CategoryBudgetsDialog(ui.categoryBudgets, ui.categorySpentThisMonth, vm::saveCategoryBudget) { showBudgetsDialog = false }
         }
         if (showBillsDialog) {
-            RecurringBillsDialog(ui.recurringBills, vm::addRecurringBill, vm::toggleRecurringBill, vm::deleteRecurringBill) { showBillsDialog = false }
+            RecurringBillsDialog(ui.recurringBills, vm::addRecurringBill, vm::updateRecurringBill, vm::toggleRecurringBill, vm::deleteRecurringBill) { showBillsDialog = false }
         }
         if (showSettingsDialog) {
             SettingsDialog(
