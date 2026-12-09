@@ -13,20 +13,23 @@ import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal const val KEY_BACKUP_JSON_COUNTER = "backup_json_counter"
 internal const val KEY_EXPORT_CSV_COUNTER = "export_csv_counter"
 private const val KEY_SAVED_BACKUP_URIS = "saved_backup_uris"
 private const val MAX_TRACKED_BACKUPS = 30
+private const val MAX_AUTO_SNAPSHOTS = 5
+private const val SNAPSHOT_DIR_NAME = "auto_snapshots"
 internal const val BACKUP_FOLDER_LABEL = "Downloads/MoxieLedger"
 private val BACKUP_RELATIVE_PATH = "${Environment.DIRECTORY_DOWNLOADS}/MoxieLedger"
+private val SNAPSHOT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
 
-internal data class SavedBackupEntry(
-    val uri: Uri,
-    val displayName: String,
-    val sizeBytes: Long
-)
+internal data class SavedBackupEntry(val uri: Uri, val displayName: String, val sizeBytes: Long)
+internal data class AutoSnapshotEntry(val fileName: String, val label: String, val sizeBytes: Long)
 
 internal object BackupRepository {
 
@@ -37,49 +40,80 @@ internal object BackupRepository {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    suspend fun saveToBackupsFolder(
-        context: Context,
-        fileName: String,
-        mimeType: String,
-        content: String
-    ): String = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, BACKUP_RELATIVE_PATH)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
+    suspend fun saveToBackupsFolder(context: Context, fileName: String, mimeType: String, content: String): String =
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, BACKUP_RELATIVE_PATH)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Unable to create file in $BACKUP_FOLDER_LABEL.")
+            try {
+                resolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
+                    ?: error("Unable to write file.")
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+            queryDisplayName(context, uri) ?: fileName
         }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Unable to create file in $BACKUP_FOLDER_LABEL.")
-        try {
-            resolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
-                ?: error("Unable to write file.")
-            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
-        } catch (e: Exception) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw e
-        }
-        queryDisplayName(context, uri) ?: fileName
-    }
 
     suspend fun readAndParseBackup(context: Context, uri: Uri): Result<BackupPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val meta = queryDisplayAndSize(context, uri)
-            val fileName = meta.first
+            val (fileName, size) = queryDisplayAndSize(context, uri)
             if (!fileName.isNullOrBlank() && !fileName.lowercase(Locale.US).endsWith(".json")) {
                 error("Not a Moxie Ledger backup. Select a .json backup file.")
             }
-            if (meta.second > MAX_BACKUP_BYTES) {
-                error("Backup file exceeds the 10 MB safety limit.")
-            }
+            if (size > MAX_BACKUP_BYTES) error("Backup file exceeds the 10 MB safety limit.")
             val raw = readBoundedUtf8(context, uri, MAX_BACKUP_BYTES)
             val payload = parseBackupJson(raw).getOrThrow()
-            if (!fileName.isNullOrBlank() && isMoxieBackupFileName(fileName)) {
-                rememberBackupUri(context, uri)
-            }
+            if (!fileName.isNullOrBlank() && isMoxieBackupFileName(fileName)) rememberBackupUri(context, uri)
             payload
+        }
+    }
+
+    suspend fun readAndParseCsv(context: Context, uri: Uri): Result<CsvImportPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (fileName, size) = queryDisplayAndSize(context, uri)
+            if (!fileName.isNullOrBlank() && !fileName.lowercase(Locale.US).endsWith(".csv")) {
+                error("Please select a .csv file.")
+            }
+            if (size > MAX_BACKUP_BYTES) error("CSV file exceeds the 10 MB safety limit.")
+            val raw = readBoundedUtf8(context, uri, MAX_BACKUP_BYTES)
+            parseExpensesCsv(fileName ?: "import.csv", raw).getOrThrow()
+        }
+    }
+
+    fun saveAutoSnapshot(context: Context, reason: String, jsonContent: String) {
+        runCatching {
+            val dir = File(context.filesDir, SNAPSHOT_DIR_NAME).apply { mkdirs() }
+            val stamp = LocalDateTime.now().format(SNAPSHOT_FMT)
+            File(dir, "snapshot-$reason-$stamp.json").writeText(jsonContent)
+            val files = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+            files.drop(MAX_AUTO_SNAPSHOTS).forEach { it.delete() }
+        }
+    }
+
+    suspend fun loadAutoSnapshots(context: Context): List<AutoSnapshotEntry> = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, SNAPSHOT_DIR_NAME)
+        if (!dir.exists()) return@withContext emptyList()
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { AutoSnapshotEntry(it.name, it.name.removeSuffix(".json"), it.length()) }
+            .orEmpty()
+    }
+
+    suspend fun readAutoSnapshot(context: Context, fileName: String): Result<BackupPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, SNAPSHOT_DIR_NAME).canonicalFile
+            val target = File(dir, fileName).canonicalFile
+            require(target.parentFile == dir && target.exists()) { "Snapshot not found." }
+            parseBackupJson(target.readText()).getOrThrow()
         }
     }
 
@@ -92,7 +126,7 @@ internal object BackupRepository {
                 val read = input.read(buf)
                 if (read == -1) break
                 total += read
-                if (total > maxBytes) error("Backup file exceeds the 10 MB safety limit.")
+                if (total > maxBytes) error("Selected file exceeds the 10 MB safety limit.")
                 out.write(buf, 0, read)
             }
             return out.toString(Charsets.UTF_8.name())
@@ -121,11 +155,7 @@ internal object BackupRepository {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun queryMediaStoreBackups(context: Context): List<SavedBackupEntry> = runCatching {
         val results = mutableListOf<SavedBackupEntry>()
-        val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE
-        )
+        val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             projection,
@@ -141,8 +171,7 @@ internal object BackupRepository {
                 if (!isMoxieBackupFileName(name)) continue
                 val id = cursor.getLong(idIdx)
                 val size = if (!cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
-                results.add(SavedBackupEntry(uri = uri, displayName = name, sizeBytes = size))
+                results.add(SavedBackupEntry(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id), name, size))
             }
         }
         results
@@ -159,20 +188,16 @@ internal object BackupRepository {
     fun formatExportNumber(num: Int): String = String.format(Locale.US, "%02d", num)
 
     fun rememberBackupUri(context: Context, uri: Uri) {
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val existing = prefs.getString(KEY_SAVED_BACKUP_URIS, "").orEmpty()
-            .lineSequence().filter { it.isNotBlank() }.toList()
+        val existing = prefs.getString(KEY_SAVED_BACKUP_URIS, "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
         val updated = (listOf(uri.toString()) + existing).distinct().take(MAX_TRACKED_BACKUPS).joinToString("\n")
         prefs.edit().putString(KEY_SAVED_BACKUP_URIS, updated).apply()
     }
 
     private fun loadTrackedUriBackups(context: Context): List<SavedBackupEntry> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val rawUris = prefs.getString(KEY_SAVED_BACKUP_URIS, "").orEmpty()
-            .lineSequence().filter { it.isNotBlank() }.toList()
+        val rawUris = prefs.getString(KEY_SAVED_BACKUP_URIS, "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
         val valid = rawUris.mapNotNull { queryBackupEntry(context, Uri.parse(it)) }
         if (valid.size != rawUris.size) {
             prefs.edit().putString(KEY_SAVED_BACKUP_URIS, valid.joinToString("\n") { it.uri.toString() }).apply()
@@ -182,9 +207,7 @@ internal object BackupRepository {
 
     private fun queryBackupEntry(context: Context, uri: Uri): SavedBackupEntry? = runCatching {
         val (name, size) = queryDisplayAndSize(context, uri)
-        if (!name.isNullOrBlank() && isMoxieBackupFileName(name)) {
-            SavedBackupEntry(uri = uri, displayName = name, sizeBytes = size)
-        } else null
+        if (!name.isNullOrBlank() && isMoxieBackupFileName(name)) SavedBackupEntry(uri, name, size) else null
     }.getOrNull()
 
     private fun queryDisplayName(context: Context, uri: Uri): String? = queryDisplayAndSize(context, uri).first
@@ -205,9 +228,7 @@ internal object BackupRepository {
     private fun isMoxieBackupFileName(name: String): Boolean {
         val lower = name.trim().lowercase(Locale.US)
         if (!lower.endsWith(".json")) return false
-        return lower.contains("moxie-ledger") ||
-            lower.contains("moxie_ledger") ||
-            lower.contains("moxie ledger") ||
-            lower.contains("expense-tracker")
+        return lower.contains("moxie-ledger") || lower.contains("moxie_ledger") ||
+            lower.contains("moxie ledger") || lower.contains("expense-tracker")
     }
 }
