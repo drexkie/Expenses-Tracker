@@ -118,11 +118,15 @@ internal fun exportBackupJson(
                 put("frequency", b.frequency.name)
                 put("nextDueEpochDay", b.nextDueEpochDay)
                 put("enabled", b.enabled)
+                put("durationMonths", b.durationMonths)
+                put("paidCount", b.paidCount)
+                put("autoListMonthly", b.autoListMonthly)
+                put("anchorEpochDay", resolvedAnchorDay(b.anchorEpochDay, b.nextDueEpochDay))
             })
         }
     }
     return JSONObject().apply {
-        put("formatVersion", 3)
+        put("formatVersion", 4)
         put("appVersion", VERSION_TAG)
         put("exportedAt", System.currentTimeMillis())
         put("balance", balance)
@@ -182,7 +186,12 @@ internal fun parseBackupJson(raw: String): Result<BackupPayload> = try {
                         val freq = runCatching { RecurringFrequency.valueOf(b.optString("frequency", "MONTHLY")) }
                             .getOrDefault(RecurringFrequency.MONTHLY)
                         val due = b.optLong("nextDueEpochDay", LocalDate.now().toEpochDay())
-                        add(RecurringBill(0L, t, amt, sanitizeCategory(b.optString("category", "Bills")), freq, due, b.optBoolean("enabled", true)))
+                        val dur = b.optInt("durationMonths", 0).coerceIn(0, MAX_BILL_DURATION_MONTHS)
+                        val paid = b.optInt("paidCount", 0).coerceAtLeast(0)
+                        val autoList = b.optBoolean("autoListMonthly", true)
+                        val anchor = resolvedAnchorDay(b.optLong("anchorEpochDay", due), due)
+                        val completed = isBillCompleted(freq, anchor, due, dur, paid)
+                        add(RecurringBill(0L, t, amt, sanitizeCategory(b.optString("category", "Bills")), freq, due, b.optBoolean("enabled", true) && !completed, dur, paid, autoList, anchor))
                     }
                 }
             }
