@@ -143,4 +143,50 @@ class LedgerLogicAndBackupTest {
         assertEquals(1_000, ids.toSet().size)
         assertTrue(ids.zipWithNext().all { (a, b) -> b > a })
     }
+
+    @Test
+    fun nextDueEpochDay_preservesMonthEndAnchorWithoutDrift() {
+        val jan31 = LocalDate.of(2027, 1, 31).toEpochDay()
+        val feb = nextDueEpochDay(jan31, jan31, RecurringFrequency.MONTHLY)
+        val mar = nextDueEpochDay(jan31, feb, RecurringFrequency.MONTHLY)
+        val apr = nextDueEpochDay(jan31, mar, RecurringFrequency.MONTHLY)
+        assertEquals(LocalDate.of(2027, 2, 28), LocalDate.ofEpochDay(feb))
+        assertEquals(LocalDate.of(2027, 3, 31), LocalDate.ofEpochDay(mar))
+        assertEquals(LocalDate.of(2027, 4, 30), LocalDate.ofEpochDay(apr))
+    }
+
+    @Test
+    fun buildUpcomingBillDates_respectsDurationAndCompletion() {
+        val jan4 = LocalDate.of(2027, 1, 4).toEpochDay()
+        val bill = RecurringBill(
+            id = 1L,
+            title = "Installment",
+            amount = 1500.0,
+            category = "Bills",
+            frequency = RecurringFrequency.MONTHLY,
+            nextDueEpochDay = jan4,
+            enabled = true,
+            durationMonths = 3,
+            paidCount = 0,
+            autoListMonthly = true,
+            anchorEpochDay = jan4
+        )
+        val (upcoming, hidden) = buildUpcomingBillDates(bill)
+        assertEquals(3, upcoming.size)
+        assertEquals(0, hidden)
+        assertEquals(LocalDate.of(2027, 1, 4), LocalDate.ofEpochDay(upcoming[0].epochDay))
+        assertEquals(LocalDate.of(2027, 2, 4), LocalDate.ofEpochDay(upcoming[1].epochDay))
+        assertEquals(LocalDate.of(2027, 3, 4), LocalDate.ofEpochDay(upcoming[2].epochDay))
+        assertFalse(isBillCompleted(bill))
+        assertTrue(isBillCompleted(bill.copy(paidCount = 3)))
+    }
+
+    @Test
+    fun isBillCompleted_handlesDailyAndWeeklyDurationInMonths() {
+        val jan4 = LocalDate.of(2027, 1, 4).toEpochDay()
+        val feb3 = LocalDate.of(2027, 2, 3).toEpochDay()
+        val feb4 = LocalDate.of(2027, 2, 4).toEpochDay()
+        assertFalse(isBillCompleted(RecurringFrequency.WEEKLY, jan4, feb3, durationMonths = 1, paidCount = 4))
+        assertTrue(isBillCompleted(RecurringFrequency.WEEKLY, jan4, feb4, durationMonths = 1, paidCount = 5))
+    }
 }
