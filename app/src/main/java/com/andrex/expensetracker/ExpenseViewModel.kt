@@ -265,12 +265,23 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addRecurringBill(title: String, amount: Double, category: String, frequency: RecurringFrequency, firstDueEpochDay: Long) {
+    fun addRecurringBill(
+        title: String,
+        amount: Double,
+        category: String,
+        frequency: RecurringFrequency,
+        firstDueEpochDay: Long,
+        durationMonths: Int = 0,
+        autoListMonthly: Boolean = true
+    ) {
         val cleanTitle = title.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !amount.isFinite() || amount <= 0.0 || amount > MAX_AMOUNT_VALUE) return
+        val safeDuration = durationMonths.coerceIn(0, MAX_BILL_DURATION_MONTHS)
         viewModelScope.launch(Dispatchers.IO) {
             LedgerMaintenance.ledgerMutex.withLock {
-                billDao.upsert(RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, firstDueEpochDay, true))
+                billDao.upsert(
+                    RecurringBillEntity(0L, cleanTitle, amount, sanitizeCategory(category), frequency.name, firstDueEpochDay, true, safeDuration, 0, autoListMonthly, firstDueEpochDay)
+                )
                 LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
             }
         }
@@ -279,26 +290,31 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
     internal fun updateRecurringBill(bill: RecurringBill) {
         val cleanTitle = bill.title.trim().take(MAX_TITLE_LENGTH)
         if (cleanTitle.isEmpty() || !bill.amount.isFinite() || bill.amount <= 0.0 || bill.amount > MAX_AMOUNT_VALUE) return
+        val safeDuration = bill.durationMonths.coerceIn(0, MAX_BILL_DURATION_MONTHS)
+        val anchor = resolvedAnchorDay(bill.anchorEpochDay, bill.nextDueEpochDay)
+        val completed = isBillCompleted(bill.frequency, anchor, bill.nextDueEpochDay, safeDuration, bill.paidCount)
+        val sanitized = bill.copy(title = cleanTitle, category = sanitizeCategory(bill.category), durationMonths = safeDuration, enabled = bill.enabled && !completed, anchorEpochDay = anchor)
         viewModelScope.launch(Dispatchers.IO) {
             LedgerMaintenance.ledgerMutex.withLock {
-                billDao.upsert(bill.copy(title = cleanTitle, category = sanitizeCategory(bill.category)).toEntity())
-                LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
+                billDao.upsert(sanitized.toEntity())
+                if (sanitized.enabled) LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
             }
         }
     }
 
     internal fun toggleRecurringBill(bill: RecurringBill, enabled: Boolean) {
+        if (enabled && isBillCompleted(bill)) return
         viewModelScope.launch(Dispatchers.IO) {
             LedgerMaintenance.ledgerMutex.withLock {
+                val anchor = resolvedAnchorDay(bill.anchorEpochDay, bill.nextDueEpochDay)
                 var targetDay = bill.nextDueEpochDay
                 val todayEpoch = LocalDate.now().toEpochDay()
                 if (enabled && targetDay < todayEpoch) {
-                    while (targetDay < todayEpoch) targetDay = advanceDueEpochDay(targetDay, bill.frequency)
+                    while (targetDay < todayEpoch) targetDay = nextDueEpochDay(anchor, targetDay, bill.frequency)
                 }
-                billDao.upsert(bill.copy(enabled = enabled, nextDueEpochDay = targetDay).toEntity())
-                if (enabled && targetDay == todayEpoch) {
-                    LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
-                }
+                val stillActive = enabled && !isBillCompleted(bill.frequency, anchor, targetDay, bill.durationMonths, bill.paidCount)
+                billDao.upsert(bill.copy(enabled = stillActive, nextDueEpochDay = targetDay, anchorEpochDay = anchor).toEntity())
+                if (stillActive && targetDay == todayEpoch) LedgerMaintenance.initializeAndProcessDueLocked(getApplication(), prefs, db)
             }
         }
     }
