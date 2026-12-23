@@ -306,28 +306,17 @@ internal fun RecurringBillsDialog(
                 }
 
                 HorizontalDivider()
-                if (bills.isEmpty()) {
-                    Text("No recurring bills yet.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    if (activeBills.isNotEmpty()) {
-                        Text("Active Bills (${activeBills.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                        activeBills.forEach { bill ->
-                            RecurringBillCard(bill, { startEditing(bill) }, { onToggleBill(bill, it) }) { if (editingId == bill.id) resetForm(); onDeleteBill(bill.id) }
-                        }
+                RecurringBillsPagerSection(
+                    activeBills = activeBills,
+                    pausedBills = pausedBills,
+                    completedBills = completedBills,
+                    onEditBill = { startEditing(it) },
+                    onToggleBill = onToggleBill,
+                    onDeleteBill = { id ->
+                        if (editingId == id) resetForm()
+                        onDeleteBill(id)
                     }
-                    if (pausedBills.isNotEmpty()) {
-                        Text("Paused Bills (${pausedBills.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        pausedBills.forEach { bill ->
-                            RecurringBillCard(bill, { startEditing(bill) }, { onToggleBill(bill, it) }) { if (editingId == bill.id) resetForm(); onDeleteBill(bill.id) }
-                        }
-                    }
-                    if (completedBills.isNotEmpty()) {
-                        Text("Completed Bills (${completedBills.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = GreenPositive)
-                        completedBills.forEach { bill ->
-                            RecurringBillCard(bill, { startEditing(bill) }, { onToggleBill(bill, it) }) { if (editingId == bill.id) resetForm(); onDeleteBill(bill.id) }
-                        }
-                    }
-                }
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
