@@ -43,7 +43,11 @@ data class RecurringBillEntity(
     val category: String,
     val frequency: String,
     val nextDueEpochDay: Long,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val durationMonths: Int = 0,
+    @ColumnInfo(defaultValue = "0") val paidCount: Int = 0,
+    @ColumnInfo(defaultValue = "1") val autoListMonthly: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val anchorEpochDay: Long = 0L
 )
 
 internal fun ExpenseEntity.toExpenseLog(): ExpenseLog =
@@ -59,7 +63,11 @@ internal fun RecurringBillEntity.toModel(): RecurringBill = RecurringBill(
     category = category,
     frequency = runCatching { RecurringFrequency.valueOf(frequency) }.getOrDefault(RecurringFrequency.MONTHLY),
     nextDueEpochDay = nextDueEpochDay,
-    enabled = enabled
+    enabled = enabled,
+    durationMonths = durationMonths.coerceAtLeast(0),
+    paidCount = paidCount.coerceAtLeast(0),
+    autoListMonthly = autoListMonthly,
+    anchorEpochDay = if (anchorEpochDay > 0L) anchorEpochDay else nextDueEpochDay
 )
 
 internal fun RecurringBill.toEntity(): RecurringBillEntity = RecurringBillEntity(
@@ -69,7 +77,11 @@ internal fun RecurringBill.toEntity(): RecurringBillEntity = RecurringBillEntity
     category = category,
     frequency = frequency.name,
     nextDueEpochDay = nextDueEpochDay,
-    enabled = enabled
+    enabled = enabled,
+    durationMonths = durationMonths.coerceAtLeast(0),
+    paidCount = paidCount.coerceAtLeast(0),
+    autoListMonthly = autoListMonthly,
+    anchorEpochDay = if (anchorEpochDay > 0L) anchorEpochDay else nextDueEpochDay
 )
 
 @Dao
@@ -166,7 +178,7 @@ interface RecurringBillDao {
         CategoryBudgetEntity::class,
         RecurringBillEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ExpenseDatabase : RoomDatabase() {
@@ -212,13 +224,23 @@ abstract class ExpenseDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `recurring_bills` ADD COLUMN `durationMonths` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `recurring_bills` ADD COLUMN `paidCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `recurring_bills` ADD COLUMN `autoListMonthly` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `recurring_bills` ADD COLUMN `anchorEpochDay` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `recurring_bills` SET `anchorEpochDay` = `nextDueEpochDay` WHERE `anchorEpochDay` = 0")
+            }
+        }
+
         fun getInstance(context: Context): ExpenseDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     ExpenseDatabase::class.java,
                     "expense_tracker.db"
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }
