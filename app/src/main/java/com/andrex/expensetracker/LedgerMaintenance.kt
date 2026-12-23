@@ -10,7 +10,6 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 internal object LedgerMaintenance {
-
     val ledgerMutex = Mutex()
 
     suspend fun ensureSeededMetaLocked(
@@ -66,25 +65,42 @@ internal object LedgerMaintenance {
         db.withTransaction {
             val meta = ensureSeededMetaLocked(prefs, db)
             val (dailyTotal, dailyEntries) = buildMissedDailyDeductions(meta.lastDeductDay, meta.dailyDeduction)
+
             val dueBills = billDao.getEnabled()
             val billEntries = mutableListOf<ExpenseLog>()
             val updatedBills = mutableListOf<RecurringBillEntity>()
             var billTotal = 0.0
-
             for (bill in dueBills) {
                 val model = bill.toModel()
                 if (!model.amount.isFinite() || model.amount <= 0.0) continue
+                val anchorDay = resolvedAnchorDay(model.anchorEpochDay, model.nextDueEpochDay)
                 var nextDay = model.nextDueEpochDay
+                var paid = model.paidCount
                 var count = 0
-                while (nextDay <= todayEpoch && count < 365) {
+                while (
+                    nextDay <= todayEpoch &&
+                    count < 365 &&
+                    !isBillCompleted(model.frequency, anchorDay, nextDay, model.durationMonths, paid)
+                ) {
                     val ts = if (nextDay == todayEpoch) nowMillis
                     else LocalDate.ofEpochDay(nextDay).atStartOfDay(zone).toInstant().toEpochMilli()
                     billEntries.add(ExpenseLog(nextPositiveId(), model.title, model.amount, model.category, ts, isIncome = false))
                     billTotal += model.amount
-                    nextDay = advanceDueEpochDay(nextDay, model.frequency)
+                    paid++
+                    nextDay = nextDueEpochDay(anchorDay, nextDay, model.frequency)
                     count++
                 }
-                if (count > 0) updatedBills.add(bill.copy(nextDueEpochDay = nextDay))
+                val finished = isBillCompleted(model.frequency, anchorDay, nextDay, model.durationMonths, paid)
+                if (count > 0 || finished) {
+                    updatedBills.add(
+                        bill.copy(
+                            nextDueEpochDay = nextDay,
+                            paidCount = paid,
+                            enabled = if (finished) false else bill.enabled,
+                            anchorEpochDay = anchorDay
+                        )
+                    )
+                }
             }
 
             val allNewEntries = dailyEntries + billEntries
@@ -97,7 +113,6 @@ internal object LedgerMaintenance {
             if (updatedBills.isNotEmpty()) billDao.insertAll(updatedBills)
             metaDao.upsert(finalMeta)
         }
-
         if (changedEntries) MoxieWidgetProvider.refreshAll(context)
         return finalMeta
     }
